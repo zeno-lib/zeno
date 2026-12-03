@@ -19,15 +19,15 @@
     "@zeno-lib/supabase": "workspace:^"
   },
   "devDependencies": {
-    "@types/node": "26.6.10",
-    "@types/react": "19.3.2",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@zeno-lib/test": "workspace:*",
     "@zeno-lib/typescript": "workspace:^",
     "@zeno-lib/ui": "workspace:^",
     "sonner": "^2.0.8",
-    "vite": "8.3.8",
-    "vitest": "5.1.1",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
