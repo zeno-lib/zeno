@@ -6,8 +6,8 @@ icon: MessagesSquare
 
 The sidebar is two pieces you own: a route that streams the model's answer with
 [AI SDK](https://ai-sdk.dev)'s `streamText`, and an [assistant-ui](https://www.assistant-ui.com)
-thread that renders it. `@zeno-lib/ai/tools` connects your agent tools to the route. There is no
-route wrapper: the route is plain AI SDK.
+thread that renders it. `@zeno-lib/ai/ai-sdk` connects your queries and mutations to the route.
+There is no route wrapper: the route is plain AI SDK.
 
 ```npm
 pnpm add @zeno-lib/ai ai @ai-sdk/anthropic
@@ -21,17 +21,21 @@ exactly.
 
 ```typescript title="app/api/chat/route.ts"
 import { anthropic } from "@ai-sdk/anthropic"
-import { toAiSdkTools } from "@zeno-lib/ai/tools"
+import { toAiSdkTools } from "@zeno-lib/ai/ai-sdk"
 import type { UIMessage } from "ai"
 import { convertToModelMessages, stepCountIs, streamText } from "ai"
 import { getRequestContext, withVia } from "{project}-db/server-db"
-import { agentTools } from "@/app/agent-tools"
+import { agentMutations } from "@/app/ai/mutations"
+import { agentQueries } from "@/app/ai/queries"
 
 export async function POST(request: Request) {
   const { messages }: { messages: UIMessage[] } = await request.json()
   // The signed-in user, acting through the assistant: writes carry app.via.
   const context = withVia(await getRequestContext(), "AI assistant")
-  const { tools, toolApproval } = toAiSdkTools(agentTools, context)
+  const { tools, toolApproval } = toAiSdkTools(
+    [...agentQueries, ...agentMutations],
+    context
+  )
 
   return streamText({
     model: anthropic("claude-sonnet-5-5"),

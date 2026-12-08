@@ -3,7 +3,8 @@ import { streamText } from "ai"
 import { MockLanguageModelV4 } from "ai/test"
 import { expectTypeOf, test } from "vitest"
 import { z } from "zod"
-import type { AgentMutation, AgentTool } from "./agent-tools.ts"
+import type { AgentMutation, AgentQuery } from "./agent-definitions.ts"
+import { toAiSdkTools } from "./ai-sdk.ts"
 import {
   context,
   getBearerContext,
@@ -12,18 +13,17 @@ import {
   undescribedMutation,
 } from "./fixtures.test-utils.ts"
 import { createMcpRoute } from "./mcp.ts"
-import { toAiSdkTools } from "./tools.ts"
 
 type Context = typeof context
 
-test("only an object-form export with describeChange on a mutation is a tool", () => {
+test("an agent can only use an object-form export, and a mutation only with describeChange", () => {
   const { defineQuery } = createRequestDb({ supabase: () => ({}) as never })
   const positional = defineQuery(z.number(), (_db, input) => input)
 
-  expectTypeOf(getPostQuery).toExtend<AgentTool<Context>>()
-  expectTypeOf(renamePostMutation).toExtend<AgentTool<Context>>()
-  expectTypeOf(undescribedMutation).not.toExtend<AgentTool<Context>>()
-  expectTypeOf(positional).not.toExtend<AgentTool<Context>>()
+  expectTypeOf(getPostQuery).toExtend<AgentQuery<Context>>()
+  expectTypeOf(renamePostMutation).toExtend<AgentMutation<Context>>()
+  expectTypeOf(undescribedMutation).not.toExtend<AgentMutation<Context>>()
+  expectTypeOf(positional).not.toExtend<AgentQuery<Context>>()
 })
 
 test("createMcpRoute takes queries, run as the bearer caller", () => {

@@ -10,7 +10,7 @@ a name and a description, and put it on your app's agent tool list. `@zeno-lib/a
 that list two ways:
 
 - **In your app**, as [AI SDK](https://ai-sdk.dev) tools for a chat sidebar: `toAiSdkTools` from
-  `@zeno-lib/ai/tools`. See [Chat sidebar](/docs/core-framework/ai/chat-sidebar).
+  `@zeno-lib/ai/ai-sdk`. See [Chat sidebar](/docs/core-framework/ai/chat-sidebar).
 - **To an MCP client** the user brings, such as Claude, over the
   [Model Context Protocol](https://modelcontextprotocol.io): `createMcpRoute` from
   `@zeno-lib/ai/mcp`, behind Supabase Auth's OAuth 2.1 server. See
@@ -26,7 +26,7 @@ pnpm add @zeno-lib/ai
 ```
 
 Then the library of the side you use: `ai` (version 7) for the chat sidebar,
-`@modelcontextprotocol/server` (version 2) for MCP. Your schemas need Zod 4.2 or later, which
+`@modelcontextprotocol/server` (version 2) for MCP. Your schemas need Zod 4.5.3 or later, which
 describes them as JSON Schema for the model.
 
 ## The tool policy
@@ -52,7 +52,7 @@ a connector that sends or shares.
 
 ## Next
 
-- [Agent tools](/docs/core-framework/ai/agent-tools): the tool list, agent-sized reads, and approvals
+- [Agent tools](/docs/core-framework/ai/agent-tools): the tool list, agent-sized queries, and approvals
   that show the change.
 - [MCP server](/docs/core-framework/ai/mcp-server): the OAuth server, the consent page, registered
   clients and the `/mcp` route.

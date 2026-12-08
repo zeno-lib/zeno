@@ -112,9 +112,9 @@ const [post, comments] = await db.transaction((tx) =>
 )
 ```
 
-#### Reads that cannot take `tx`
+#### Queries that cannot take `tx`
 
-Some reads sit behind code that has no way to receive `tx`, such as a query
+Some queries sit behind code that has no way to receive `tx`, such as a query
 factory that calls a server action or a `defineQuery`, which builds its own
 client with `getRequestDb()` (see below). For those, a statement on `db` itself, awaited
 while the callback runs, joins the transaction too:
@@ -226,7 +226,7 @@ its own (`useDestructuring`).
 
 A mutation never resolves to `undefined`. When the handler does (a `findFirst`
 that matches no row, for example), the mutation resolves to `null`, and so does
-a [query](#reads-through-a-query-route). TanStack Query rejects a query whose
+a [query](#queries-through-a-query-route). TanStack Query rejects a query whose
 function resolves to `undefined`, so a query function can return a
 `defineQuery` result as it is, typed `T | null`.
 
@@ -402,12 +402,12 @@ The positional form takes it with its handler:
   `{ ok: false, error: { fieldErrors: {}, formErrors: ["This action is not allowed"] } }`
   instead.
 
-### Reads through a query route
+### Queries through a query route
 
 The browser runs server actions **one at a time**: Next.js queues each call
-until the one before it settles. That suits a write, but a screen whose cards
-each read through an action waits for every read in turn, and each one pays
-the round trip to the server and on to the database. Serve reads from a route
+until the one before it settles. That suits a mutation, but a screen whose cards
+each read through an action waits for each card in turn, and each one pays
+the round trip to the server and on to the database. Serve queries from a route
 instead, where each call is its own request and they run in parallel.
 
 `defineQuery`, which `createRequestDb` returns next to `defineMutation`, takes
@@ -435,7 +435,7 @@ export const { POST } = createQueryRoute(queries)
 ```
 
 The browser side, `createQueryCaller`, and the server prefetch are on the
-[Queries](/docs/core-framework/data-management/queries#reads-through-a-query-route)
+[Queries](/docs/core-framework/data-management/queries#queries-through-a-query-route)
 page. Every entry in the map is a public endpoint, exactly like a server action:
 `defineQuery` checks the session and RLS authorizes the rows, and the schema
 bounds what a caller can ask for. As in a `mutations.ts`, the `server-db` import
@@ -497,8 +497,8 @@ export const renamePostMutation = defineMutation({
   form mutation). Use it where the request has no cookie session, such as a
   bearer token below. The export itself still resolves the cookie session.
 - `paged: true` (or `paged: { defaultLimit, maxLimit, maxOffset }`, 20, 50 and
-  10,000 by default) makes a query a paged read. It adds `limit` and `offset`
-  to `schema`, which must be an object schema without them, checks and
+  10,000 by default) makes a query paged. It adds `limit` and `offset`
+  to `schema`, which must be a `z.object()` from `zod` without them, checks and
   defaults both before `run` (`null` takes the default, as a model often sends
   it), and adds them to the JSON Schema a tool list shows. The JSON Schema is
   built only when a tool list asks for it, so a schema it can't express (a
@@ -506,6 +506,8 @@ export const renamePostMutation = defineMutation({
   `Page`, such as [`findPage`](#paging-a-list)'s, and the description gains a
   sentence on `items`, `total`, `hasMore` and how to ask for the next page.
   `definition.paged` holds the bounds.
+- `outputSchema`, on a query, says
+  [what it answers an agent](#what-a-query-answers).
 - The positional forms keep working, and carry no definition.
 
 The definition sits on its own key because a function's `name` is read-only.
@@ -517,6 +519,60 @@ browser calls.
 
 [AI & agents](/docs/core-framework/ai) turns a list of these into AI SDK tools
 and an MCP endpoint.
+
+### What a query answers
+
+`outputSchema` says what a query answers an agent. `toAiSdkTools` and
+`createMcpRoute` send it with the tool and check every answer against it. Your
+screens still get what `run` returns.
+
+```typescript title="app/posts/queries.ts"
+export const getPostQuery = defineQuery({
+  name: "get_post",
+  description: "Get one post by its id. Returns null when the caller can't see it.",
+  schema: z.object({ id: z.number().int() }),
+  outputSchema: z
+    .object({
+      id: z.number(),
+      title: z.string(),
+      publishedAt: z.iso.datetime().nullable(),
+    })
+    .nullable(),
+  run: (db, { id }) => db.query.posts.findFirst({ where: { id } }),
+})
+```
+
+`findFirst` loads every column. The agent gets only the keys the schema lists,
+as JSON:
+
+| `run` returns | The agent gets |
+| --- | --- |
+| `publishedAt`, a `Date` | `"2026-12-14T09:00:00.000Z"` |
+| `body`, which the schema doesn't list | Nothing, the key is dropped |
+| `undefined`, when no row matches | `null` |
+| `title: null`, which the schema refuses | An error that names `title` |
+
+TypeScript checks `run` against the schema too, so a `title` that may be `null`
+doesn't compile.
+
+Describe each column as the JSON it becomes, and add `.nullable()` where it may
+be `null`:
+
+| Column | In `outputSchema` |
+| --- | --- |
+| `timestamp()` | `z.iso.datetime()` |
+| `timestamp({ mode: "string" })` | `z.string()` |
+| `date()` | `z.iso.date()` |
+| `numeric()` | `z.coerce.number<string>()` |
+| `numeric({ mode: "number" })` | `z.number()` |
+
+TypeScript can't tell string formats apart. `z.iso.date()` for a `timestamp()`
+compiles, and then every call fails.
+
+- On a `paged` query, `outputSchema` describes one item.
+- JSON Schema can't describe `z.date()`, `z.bigint()`, `z.map()`, `z.set()` or a
+  `.transform()`. With any of these, the tools throw when they are built.
+- A mutation takes no `outputSchema`.
 
 ### Callers with a bearer token
 

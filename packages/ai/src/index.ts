@@ -4,6 +4,5 @@ export {
   type AgentMutationDefinition,
   type AgentQuery,
   type AgentQueryDefinition,
-  type AgentTool,
   formatChange,
-} from "./agent-tools.ts"
+} from "./agent-definitions.ts"

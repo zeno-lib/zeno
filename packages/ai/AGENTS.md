@@ -5,16 +5,17 @@ is in [`ai`](../../apps/docs/content/docs/core-framework/ai/index.mdx).
 
 ## Rules
 
-- **Never hand a library the definition's schema itself; use `toolSchema`.** AI SDK and the MCP SDK
-  both validate a tool's input and pass the **parsed output** on, and the tool is `invoke` or
-  `describe`, which parse again. A schema whose output is not valid input (a `transform` from string
-  to number) then fails. `toolSchema` validates and passes the raw input on. `createMcpRoute` keeps
-  the parsed input too, for `onToolCall`: `invoke` still takes the raw one, never `parsed`. Its
-  vendor must not be `zod`: AI SDK parses a Zod schema on its own path and would return the output.
-  `src/tools.test.ts` and `src/mcp.test.ts` cover it with such a schema.
-- **A mutation is never put to the user without its change.** `checkAgentTools` refuses a mutation
-  with no `describeChange`, and a `describe` that throws or returns `null` denies the call. Don't
-  fall back to an approval that only names the tool.
+- **Never hand a library the definition's own schemas; use `toInputSchema` and `toOutputSchema`.**
+  AI SDK and the MCP SDK pass a schema's parsed output on, or check an output again, and a schema
+  whose output is not valid input (a `transform` from string to number) then fails. `toInputSchema`
+  passes the raw input on, and `invoke` always takes the raw one, never `parsed`. Its vendor must
+  not be `zod`, or AI SDK parses it on its own path. `toOutputSchema` lets each output through,
+  since `parseOutput` checked it.
+- **A client checks each tool output against the tool list it fetched last**, so only a deploy that
+  adds a key is safe for it. Don't promise more; `mcp-server.mdx` says which deploys break it.
+- **A mutation is never put to the user without its change.** `checkAgentDefinitions` refuses a
+  mutation with no `describeChange`, and a `describe` that throws or returns `null` denies the call.
+  Don't fall back to an approval that only names the tool.
 - **A mutation's `execute` refuses unless the messages hold its approval request**, and is the only
   guard when a route forgets `toolApproval`. No tool-level `needsApproval`: it would ask for an
   approval with no change, which `execute` then refuses anyway.
@@ -43,6 +44,6 @@ is in [`ai`](../../apps/docs/content/docs/core-framework/ai/index.mdx).
   in `deps.onlyBundle`. The host's CSP lets the card load no script, so `inline-script.ts` (a
   Rolldown plugin both tsdown and Vitest run) bundles `src/approval-card/card.ts` into its HTML.
   `card.ts` runs in the browser: it imports only `ext-apps`, `approval-protocol.ts` and
-  `agent-tools.ts`, never a file that reaches Node or the MCP server SDK.
+  `agent-definitions.ts`, never a file that reaches Node or the MCP server SDK.
 - **The 401's metadata URL comes from config, never `request.url`**, which names the host the
   request reached (`localhost`, a proxy), not the one clients use.

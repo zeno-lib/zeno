@@ -1,13 +1,20 @@
 import type { ModelMessage, Tool, ToolApprovalStatus } from "ai"
 import { tool } from "ai"
-import type { AgentMutationDefinition, AgentTool } from "./agent-tools.ts"
+import type {
+  AgentDefinition,
+  AgentMutation,
+  AgentMutationDefinition,
+  AgentQuery,
+} from "./agent-definitions.ts"
 import {
   approvedFrom,
-  checkAgentTools,
+  checkAgentDefinitions,
   formatChange,
-  toJsonText,
-  toolSchema,
-} from "./agent-tools.ts"
+  toInputSchema,
+} from "./agent-definitions.ts"
+import { parseOutput } from "./parse-output.ts"
+
+export { OutputValidationError } from "./parse-output.ts"
 
 /**
  * Asks for the user's approval of one mutation, with the change as its reason.
@@ -74,10 +81,26 @@ const checkApproved = async <TContext>(
   }
 }
 
+// A tool's description: the definition's own, then its output schema, since AI
+// SDK has no other way to show it to a model.
+const toDescription = ({
+  description,
+  outputSchema,
+}: Pick<AgentDefinition<never>, "description" | "outputSchema">) => {
+  if (!outputSchema) {
+    return description
+  }
+  const { $schema: _dialect, ...jsonSchema } = outputSchema[
+    "~standard"
+  ].jsonSchema.output({ target: "draft-2020-12" })
+  return `${description}\n\nIt answers JSON that matches this schema: ${JSON.stringify(jsonSchema)}`
+}
+
 /**
- * Turns a tool list into AI SDK tools that run as `context`'s caller, plus the
- * `toolApproval` for `streamText`. Build both per request, from the request's
- * context (`withVia(await getRequestContext(), "AI assistant")`).
+ * Turns the queries and mutations an agent may use into AI SDK tools that run
+ * as `context`'s caller, plus the `toolApproval` for `streamText`. Build both
+ * per request, from the request's context
+ * (`withVia(await getRequestContext(), "AI assistant")`).
  *
  * - A tool runs `definition.invoke(input, context)`. A form mutation's
  *   `{ ok: false }` comes back as the tool's output; a thrown error becomes AI
@@ -93,23 +116,30 @@ const checkApproved = async <TContext>(
  *   model can ask again. The check and the write are not one transaction.
  * - A mutation with no approval request in the messages is refused, so a route
  *   that forgets `toolApproval` saves nothing and its model reads why.
- * - The output is JSON: a `bigint` becomes its decimal string.
+ * - The output is JSON: a `bigint` becomes its decimal string. A query with an
+ *   `outputSchema` fails with an `OutputValidationError` when the schema
+ *   refuses its output, and its description ends with the schema, which AI SDK
+ *   doesn't show a model.
  *
- * Throws when two tools share a name, a mutation has no `describeChange`, or a
- * schema can't describe itself as JSON Schema.
+ * Throws when two definitions share a name, a mutation has no
+ * `describeChange`, or a schema doesn't implement Standard JSON Schema or has a
+ * part it can't express, such as a `Date`.
  */
 export function toAiSdkTools<TContext>(
-  agentTools: readonly AgentTool<TContext>[],
+  queriesAndMutations: readonly (
+    | AgentQuery<TContext>
+    | AgentMutation<TContext>
+  )[],
   context: TContext
 ): AiSdkTools {
-  checkAgentTools(agentTools)
+  checkAgentDefinitions(queriesAndMutations)
 
   const tools: AiSdkTools["tools"] = {}
   const toolApproval: AiSdkTools["toolApproval"] = {}
 
-  for (const { definition } of agentTools) {
+  for (const { definition } of queriesAndMutations) {
     tools[definition.name] = tool({
-      description: definition.description,
+      description: toDescription(definition),
       execute: async (input: unknown, { messages, toolCallId }) => {
         if (!definition.readOnly) {
           await checkApproved(
@@ -119,9 +149,11 @@ export function toAiSdkTools<TContext>(
             approvedChange(messages, toolCallId)
           )
         }
-        return JSON.parse(toJsonText(await definition.invoke(input, context)))
+        const result = await definition.invoke(input, context)
+        return parseOutput(definition, result)
       },
-      inputSchema: toolSchema(definition),
+      inputSchema: toInputSchema(definition),
+      // No `outputSchema`: AI SDK would check a stored chat's outputs again.
     })
 
     if (!definition.readOnly) {

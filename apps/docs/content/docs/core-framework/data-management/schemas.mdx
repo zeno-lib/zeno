@@ -294,7 +294,7 @@ export const posts = table("posts", {
 ```
 
 A schema you derive from a variant keeps the description, because `.pick`,
-`.omit`, `.extend` and `.partial()` reuse the column's schema. A tool's filter
+`.omit`, `.extend` and `.partial()` reuse the column's schema. A query's filter
 picks what it takes, with no description of its own:
 
 ```ts title="{project}-forms/src/posts/schemas.ts"

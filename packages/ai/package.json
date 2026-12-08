@@ -12,15 +12,15 @@
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
     },
+    "./ai-sdk": {
+      "types": "./dist/ai-sdk.d.mts",
+      "import": "./dist/ai-sdk.mjs",
+      "default": "./dist/ai-sdk.mjs"
+    },
     "./mcp": {
       "types": "./dist/mcp.d.mts",
       "import": "./dist/mcp.mjs",
       "default": "./dist/mcp.mjs"
-    },
-    "./tools": {
-      "types": "./dist/tools.d.mts",
-      "import": "./dist/tools.mjs",
-      "default": "./dist/tools.mjs"
     }
   },
   "files": [
