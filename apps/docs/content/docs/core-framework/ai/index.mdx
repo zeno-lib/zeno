@@ -4,7 +4,7 @@ description: Let a chat sidebar and MCP clients such as Claude read and change y
 icon: Bot
 ---
 
-The reads and writes your screens already use can serve an AI agent too. You write each one once,
+The queries and writes your screens already use can serve an AI agent too. You write each one once,
 with `defineQuery`, `defineAction` or `defineFormAction` from `@zeno-lib/db/next`, give it a name
 and a description, and put it on your app's agent tool list. `@zeno-lib/ai` then serves that list
 two ways:
@@ -26,7 +26,7 @@ pnpm add @zeno-lib/ai
 ```
 
 Then the library of the side you use: `ai` (version 7) for the chat sidebar,
-`@modelcontextprotocol/server` (version 2) for MCP. Your schemas need Zod 4.2 or later, which
+`@modelcontextprotocol/server` (version 2) for MCP. Your schemas need Zod 4.5.3 or later, which
 describes them as JSON Schema for the model.
 
 ## The tool policy
@@ -34,9 +34,9 @@ describes them as JSON Schema for the model.
 Three rules decide what an agent may do. The first two are enforced by the package; the third is
 yours to keep.
 
-1. **Opt-in.** A read or a write becomes a tool only once it has a `name` and `description` and is
+1. **Opt-in.** A query or a write becomes a tool only once it has a `name` and `description` and is
    on your agent tool list. A new feature never reaches an agent by default.
-2. **Every write waits for the user, who sees the change.** Reads run freely. A write runs only after
+2. **Every write waits for the user, who sees the change.** Queries run freely. A write runs only after
    the user approves it, and the approval shows the record and each field, old → new, which the
    write's `describeChange` reads. An approval that only names the tool gets approved unread, and
    it is the main guard against a prompt injected through your own data. A write without
@@ -52,7 +52,7 @@ a connector that sends or shares.
 
 ## Next
 
-- [Agent tools](/docs/core-framework/ai/agent-tools): the tool list, agent-sized reads, and approvals
+- [Agent tools](/docs/core-framework/ai/agent-tools): the tool list, agent-sized queries, and approvals
   that show the change.
 - [MCP server](/docs/core-framework/ai/mcp-server): the OAuth server, the consent page, registered
   clients and the `/mcp` route.

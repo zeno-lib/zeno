@@ -1,13 +1,20 @@
 import type { ModelMessage, Tool, ToolApprovalStatus } from "ai"
 import { tool } from "ai"
-import type { AgentTool, AgentWriteDefinition } from "./agent-tools.ts"
+import type {
+  AgentTool,
+  AgentWriteDefinition,
+  ToolSchema,
+} from "./agent-tools.ts"
 import {
   approvedFrom,
   checkAgentTools,
   formatChange,
-  toJsonText,
-  toolSchema,
+  toToolInputSchema,
+  toToolOutputSchema,
 } from "./agent-tools.ts"
+import { toToolOutput } from "./tool-output.ts"
+
+export { ToolOutputError } from "./tool-output.ts"
 
 /** Asks for the user's approval of one write, with the change as its reason. */
 export type ToolApprovalFunction = (
@@ -72,6 +79,15 @@ const checkApproved = async <TContext>(
   }
 }
 
+// The sentence that ends a query's tool description with its output schema, as
+// Zod writes it, since AI SDK has no other way to show it to a model.
+const describeToolOutput = (outputSchema: ToolSchema) => {
+  const { $schema: _dialect, ...jsonSchema } = outputSchema[
+    "~standard"
+  ].jsonSchema.output({ target: "draft-2020-12" })
+  return `It answers JSON that matches this schema: ${JSON.stringify(jsonSchema)}`
+}
+
 /**
  * Turns a tool list into AI SDK tools that run as `context`'s caller, plus the
  * `toolApproval` for `streamText`. Build both per request, from the request's
@@ -91,10 +107,14 @@ const checkApproved = async <TContext>(
  *   again. The check and the write are not one transaction.
  * - A write with no approval request in the messages is refused, so a route
  *   that forgets `toolApproval` saves nothing and its model reads why.
- * - The output is JSON: a `bigint` becomes its decimal string.
+ * - The output is JSON: a `bigint` becomes its decimal string. A query with an
+ *   `outputSchema` fails with a `ToolOutputError` when the schema refuses its
+ *   output, and its description ends with the schema, which AI SDK doesn't
+ *   show a model.
  *
  * Throws when two tools share a name, a write has no `describeChange`, or a
- * schema can't describe itself as JSON Schema.
+ * schema doesn't implement Standard JSON Schema or has a part it can't
+ * express, such as a `Date`.
  */
 export function toAiSdkTools<TContext>(
   agentTools: readonly AgentTool<TContext>[],
@@ -106,8 +126,11 @@ export function toAiSdkTools<TContext>(
   const toolApproval: AiSdkTools["toolApproval"] = {}
 
   for (const { definition } of agentTools) {
+    const outputSchema = toToolOutputSchema(definition)
     tools[definition.name] = tool({
-      description: definition.description,
+      description: definition.outputSchema
+        ? `${definition.description}\n\n${describeToolOutput(definition.outputSchema)}`
+        : definition.description,
       execute: async (input: unknown, { messages, toolCallId }) => {
         if (!definition.readOnly) {
           await checkApproved(
@@ -117,9 +140,11 @@ export function toAiSdkTools<TContext>(
             approvedChange(messages, toolCallId)
           )
         }
-        return JSON.parse(toJsonText(await definition.invoke(input, context)))
+        const result = await definition.invoke(input, context)
+        return (await toToolOutput(definition, result)).value
       },
-      inputSchema: toolSchema(definition),
+      inputSchema: toToolInputSchema(definition),
+      ...(outputSchema ? { outputSchema } : {}),
     })
 
     if (!definition.readOnly) {

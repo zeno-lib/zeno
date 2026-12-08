@@ -50,9 +50,11 @@ export type {
   FormActionDefinition,
   FormActionOptions,
   FormActionSchema,
+  OutputSchema,
   PagedQueryOptions,
   QueryDefinition,
   QueryOptions,
+  RunResultFor,
 } from "./define-action.ts"
 export type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
 
@@ -167,7 +169,7 @@ export type RequestDb<TRelations extends AnyRelations = EmptyRelations> = {
   /** Wraps a handler into a `"use server"` export; see `DefineAction`. */
   defineAction: DefineAction<RequestContext<TRelations>>
   /**
-   * `defineAction` for a read served by a query route (`createQueryRoute` from
+   * `defineAction` for a query served by a query route (`createQueryRoute` from
    * `@zeno-lib/query/query-route`) instead of a server action. Export it from a
    * module **without** `"use server"`, so the browser can run several at once.
    */

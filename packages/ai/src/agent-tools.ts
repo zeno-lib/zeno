@@ -10,9 +10,8 @@ interface AgentDefinitionBase<TContext> {
   readonly invoke: (input: unknown, context: TContext) => Promise<unknown>
   readonly name: string
   /**
-   * The definition's schema. A tool list also needs it to implement Standard
-   * JSON Schema (Zod 4.2 or later does), which `@zeno-lib/db` doesn't track in
-   * its types, so the list checks it when it is built.
+   * The definition's schema. A tool list checks that it implements Standard
+   * JSON Schema when it is built.
    */
   readonly schema: object
 }
@@ -21,6 +20,8 @@ interface AgentDefinitionBase<TContext> {
 export interface AgentQueryDefinition<TContext>
   extends AgentDefinitionBase<TContext> {
   readonly kind: "query"
+  /** What the query answers, if it has one. */
+  readonly outputSchema?: ToolSchema
   readonly readOnly: true
 }
 
@@ -37,6 +38,8 @@ export interface AgentWriteDefinition<TContext>
   ) => Promise<ChangeDescription | null>
   readonly describeChange: (db: never, input: never, context: never) => unknown
   readonly kind: "action" | "formAction"
+  /** A write has none, so a tool list reads `outputSchema` off any definition. */
+  readonly outputSchema?: undefined
   readonly readOnly: false
 }
 
@@ -163,9 +166,8 @@ export function toJsonText(value: unknown): string {
 }
 
 /**
- * Checks a tool list when it is built: one tool per name, a `describeChange` on
- * every write, and a schema the libraries can describe to a model. With
- * `readOnly`, a write is refused too.
+ * Throws when a tool list is built: a name used twice, a write without
+ * `describeChange` or with `readOnly`, or a schema JSON Schema can't express.
  */
 export function checkAgentTools<TContext>(
   tools: readonly AgentTool<TContext>[],
@@ -187,7 +189,7 @@ export function checkAgentTools<TContext>(
     if (!definition.readOnly) {
       if (readOnly) {
         throw new TypeError(
-          `"${name}" writes, and this tool list serves reads only`
+          `"${name}" is a write, and this tool list serves queries only`
         )
       }
       if (!isFunction(definition.describeChange)) {
@@ -196,8 +198,103 @@ export function checkAgentTools<TContext>(
         )
       }
     }
-    toolSchema(definition)
+    // Converted now, so a schema JSON Schema can't express, such as a `Date`,
+    // throws Zod's error when the tools are built, not when they are listed.
+    toToolInputSchema(definition)["~standard"].jsonSchema.input({
+      target: "draft-2020-12",
+    })
+    toToolOutputSchema(definition)?.["~standard"].jsonSchema.output({
+      target: "draft-2020-12",
+    })
   }
+}
+
+/** Whether `value` is an object that is not an array: a `Date` or a `Map` is one. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/**
+ * Drops the `additionalProperties: false` Zod writes on each object, so a
+ * client with an old tool list takes an output with a key added since.
+ */
+function loosenForClients({
+  jsonSchema,
+}: {
+  readonly jsonSchema: Record<string, unknown>
+}): void {
+  if (jsonSchema.additionalProperties === false) {
+    // biome-ignore lint/performance/noDelete: Zod reads the keys, so the key must go.
+    delete jsonSchema.additionalProperties
+  }
+}
+
+// Whether `ref` is the `$ref` of `value` or of anything inside it.
+const pointsTo = (value: unknown, ref: string): boolean => {
+  if (Array.isArray(value)) {
+    return value.some((item) => pointsTo(item, ref))
+  }
+  return (
+    isRecord(value) &&
+    (value.$ref === ref ||
+      Object.values(value).some((item) => pointsTo(item, ref)))
+  )
+}
+
+// A `$ref` to an entry under `$defs`, or `definitions` in draft-07.
+const DEFS_REF = /^#\/(?:\$defs|definitions)\/[^/]+$/u
+
+// The `$ref` at a schema's root, and the keys beside it. In draft-07, Zod puts
+// the `$ref` in an `allOf`.
+function splitRootRef(schema: Record<string, unknown>): {
+  readonly $ref: unknown
+  readonly siblings: Record<string, unknown>
+} {
+  const { $ref, ...siblings } = schema
+  const { allOf, ...rest } = siblings
+  const [only, ...more] = Array.isArray(allOf) ? allOf : []
+  if (
+    $ref === undefined &&
+    more.length === 0 &&
+    isRecord(only) &&
+    Object.keys(only).length === 1
+  ) {
+    return { $ref: only.$ref, siblings: rest }
+  }
+  return { $ref, siblings }
+}
+
+/**
+ * Replaces a root `$ref`, which Zod writes for a schema with an id, by its
+ * entry, since model APIs take only an object there. Keys beside it win.
+ */
+function resolveRootRef(
+  schema: Record<string, unknown>,
+  followed = new Set<string>()
+): Record<string, unknown> {
+  const { $ref, siblings } = splitRootRef(schema)
+  if (
+    !(typeof $ref === "string" && DEFS_REF.test($ref)) ||
+    followed.has($ref)
+  ) {
+    return schema
+  }
+  const [, defsKey = "", token = ""] = $ref.split("/")
+  const { [defsKey]: defs, ...others } = siblings
+  const name = token.replace(/~1/gu, "/").replace(/~0/gu, "~")
+  const root = isRecord(defs) ? defs[name] : undefined
+  if (!(isRecord(defs) && isRecord(root))) {
+    return schema
+  }
+  const { [name]: _root, ...otherDefs } = defs
+  const kept = pointsTo([root, otherDefs, others], $ref) ? defs : otherDefs
+  return resolveRootRef(
+    {
+      ...root,
+      ...others,
+      ...(Object.keys(kept).length > 0 ? { [defsKey]: kept } : {}),
+    },
+    followed.add($ref)
+  )
 }
 
 /**
@@ -211,7 +308,7 @@ export function checkAgentTools<TContext>(
  * The vendor is not `zod`: AI SDK sends a Zod schema down its own path, which
  * parses with Zod directly and would return the output.
  */
-export function toolSchema(
+export function toToolInputSchema(
   definition: Pick<AgentDefinitionBase<never>, "name" | "schema">
 ): ToolSchema {
   const standard = (definition.schema as Partial<ToolSchema>)["~standard"]
@@ -219,13 +316,16 @@ export function toolSchema(
     !(isFunction(standard?.validate) && isFunction(standard.jsonSchema?.input))
   ) {
     throw new TypeError(
-      `"${definition.name}" needs a schema that implements Standard Schema and Standard JSON Schema, such as Zod 4.2 or later`
+      `"${definition.name}" needs a schema that implements Standard Schema and Standard JSON Schema, such as Zod 4.5.3 or later`
     )
   }
   const { jsonSchema, validate } = standard
   return {
     "~standard": {
-      jsonSchema,
+      jsonSchema: {
+        input: (options) => resolveRootRef(jsonSchema.input(options)),
+        output: (options) => resolveRootRef(jsonSchema.output(options)),
+      },
       validate: async (value) => {
         const result = await validate(value)
         return result.issues ? result : { value }
@@ -237,15 +337,45 @@ export function toolSchema(
 }
 
 /**
- * What a route registers a definition with: the JSON Schema `toolSchema`
- * checked, and the schema's own `validate`, for a schema that also keeps what
- * it parsed (`createMcpRoute`'s, for `onToolCall`).
+ * The `outputSchema` for AI SDK and MCP, loosened for clients, or nothing when
+ * the definition has none, like a write. Its check lets every output through.
  */
-export function schemaParts(
+export function toToolOutputSchema(
+  definition: Pick<AgentDefinition<never>, "outputSchema">
+): ToolSchema | undefined {
+  if (definition.outputSchema === undefined) {
+    return
+  }
+  const { jsonSchema } = definition.outputSchema["~standard"]
+  const convert = (options: StandardJSONSchemaV1.Options) =>
+    resolveRootRef(
+      jsonSchema.output({
+        ...options,
+        libraryOptions: {
+          ...options.libraryOptions,
+          override: loosenForClients,
+        },
+      })
+    )
+  return {
+    "~standard": {
+      jsonSchema: { input: convert, output: convert },
+      validate: (value) => ({ value }),
+      vendor: "zeno-lib",
+      version: 1,
+    },
+  }
+}
+
+/**
+ * The JSON Schema `toToolInputSchema` gives, with the schema's own `validate`,
+ * for a route that keeps what it parsed.
+ */
+export function toToolInputParts(
   definition: Pick<AgentDefinitionBase<never>, "name" | "schema">
 ): Pick<ToolSchema["~standard"], "jsonSchema" | "validate"> {
   return {
-    jsonSchema: toolSchema(definition)["~standard"].jsonSchema,
+    jsonSchema: toToolInputSchema(definition)["~standard"].jsonSchema,
     validate: (definition.schema as ToolSchema)["~standard"].validate,
   }
 }

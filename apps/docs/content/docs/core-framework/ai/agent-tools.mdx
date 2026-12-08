@@ -1,11 +1,11 @@
 ---
 title: Agent tools
-description: The tool list, reads sized for a model, and approvals that show the change
+description: The tool list, queries sized for a model, and approvals that show the change
 icon: Wrench
 ---
 
 An agent tool is an object-form export of `defineQuery`, `defineAction` or `defineFormAction`.
-[Reads and actions an agent can call](/docs/core-framework/data-management/database/querying#reads-and-actions-an-agent-can-call)
+[Queries and actions an agent can call](/docs/core-framework/data-management/database/querying#queries-and-actions-an-agent-can-call)
 covers the definitions themselves; this page covers turning them into a tool list.
 
 ## The tool list
@@ -13,13 +13,13 @@ covers the definitions themselves; this page covers turning them into a tool lis
 Keep one list per app, next to your query map, and add a definition to it on purpose:
 
 ```typescript title="app/agent-tools.ts"
-import { listPostsQuery } from "@/app/posts/reads"
+import { listPostsQuery } from "@/app/posts/queries"
 import { renamePostAction } from "@/app/posts/actions"
 
-// The MCP route takes reads and writes apart, so keep two lists.
-export const agentReads = [listPostsQuery]
+// The MCP route takes queries and writes apart, so keep two lists.
+export const agentQueries = [listPostsQuery]
 export const agentWrites = [renamePostAction]
-export const agentTools = [...agentReads, ...agentWrites]
+export const agentTools = [...agentQueries, ...agentWrites]
 ```
 
 The list is checked when an adapter is built from it, and the adapter throws when:
@@ -27,12 +27,14 @@ The list is checked when an adapter is built from it, and the adapter throws whe
 - an entry is a positional export, which has no definition;
 - two entries share a name;
 - a write has no `describeChange` (this one also fails to type-check);
-- a schema can't describe itself as JSON Schema (use Zod 4.2 or later).
+- a schema doesn't implement Standard JSON Schema (use Zod 4.5.3 or later);
+- a schema or an `outputSchema` has a part JSON Schema can't express, such as a `Date`.
 
-## Reads sized for a model
+## Queries sized for a model
 
-A screen's read returns what the screen draws: every column, every relation, every row. A model pays
-for each token of it and reads it less well. Give an agent its own thin read over the same tables:
+A screen's query returns what the screen draws: every column, every relation, every row. A model
+pays for each token of it and reads it less well. Give an agent its own thin query over the same
+tables:
 
 - **A page**, small by default, with a maximum the schema enforces: `paged` adds `limit` and
   `offset`, and [`findPage`](/docs/core-framework/data-management/database/querying#paging-a-list)
@@ -41,14 +43,28 @@ for each token of it and reads it less well. Give an agent its own thin read ove
   schema with `.describe()`.
 - **Trimmed columns**: names, states and dates, not every relation. Add a second tool for the detail
   of one record.
+- **An output schema**, which each tool output is checked against
+  ([What the model reads back](#what-the-model-reads-back)). AI SDK shows a model only a
+  tool's description and input, so `toAiSdkTools` puts the schema's JSON Schema at the end of the
+  description: the model knows each field before it calls, and the schema costs its tokens on every
+  request. `createMcpRoute` lists the schema beside the tool, and
+  the client decides whether the model sees it. See
+  [What a query answers](/docs/core-framework/data-management/database/querying#what-a-query-answers).
 
-```typescript title="app/posts/reads.ts"
+```typescript title="app/posts/queries.ts"
 export const listPostsQuery = defineQuery({
   name: "list_posts",
   description: "List the caller's posts, newest first.",
   paged: true,
   schema: z.object({
     status: z.enum(["draft", "published"]).optional().describe("Only posts in this state"),
+  }),
+  // One item's: `paged` puts it in the page, beside `total` and `hasMore`.
+  outputSchema: z.object({
+    id: z.number(),
+    status: z.enum(["draft", "published"]),
+    title: z.string(),
+    updatedAt: z.iso.datetime(),
   }),
   run: (db, { status, limit, offset }) =>
     findPage(db.query.posts, { limit, offset }, {
@@ -94,7 +110,13 @@ a line that looks like another change.
 
 ## What the model reads back
 
-- A read's result, as JSON. A `bigint` comes back as its decimal string.
+- A query's result, as JSON. A `bigint` comes back as its decimal string.
+- With an `outputSchema`, what that schema returns: `z.object()` drops a key it doesn't list before
+  the tool output leaves the server. With `z.strictObject()`, an extra key fails every call, and
+  TypeScript can't tell; `z.looseObject()` sends it on. A result the schema refuses fails the call
+  with a `ToolOutputError`, exported from `@zeno-lib/ai/tools` and
+  `@zeno-lib/ai/mcp`, whose `issues` name each field. That is a bug in the query, not in the
+  model's input, so fix the query or the schema.
 - A form action's `{ ok: false, error }`, as data, so the model can correct its input.
 - A thrown error, as a tool error carrying its message. That includes a database error's text, which
   the model needs to recover; don't put anything in an error message the user may not see.
