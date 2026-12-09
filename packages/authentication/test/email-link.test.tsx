@@ -72,6 +72,7 @@ const request = async (
   page: string,
   appBaseUrl?: string
 ) => {
+  push.mockClear()
   globalThis.history.replaceState(null, "", page)
   render(
     <AuthProvider appBaseUrl={appBaseUrl} supabase={supabase}>

@@ -46,8 +46,8 @@ export async function getRoute(request: NextRequest) {
       // redirect the user to an error page with some instructions
       redirect(errorPath(error.message))
     } else {
-      if (requested) {
-        // Spent: a later link opened here must not follow it.
+      if (type === "magiclink") {
+        // Spent, followed or refused: a later link opened here must not use it.
         ;(await cookies()).delete(SIGN_IN_NEXT_COOKIE)
       }
       // redirect user to specified redirect URL or root of app

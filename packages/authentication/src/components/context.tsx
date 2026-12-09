@@ -134,6 +134,7 @@ const getAuthActions = (
       if (error.code !== OVER_EMAIL_LIMIT) {
         return false
       }
+      rememberSignInRequest()
       toast.message("Please check your email for a password reset link.")
       return true
     },
