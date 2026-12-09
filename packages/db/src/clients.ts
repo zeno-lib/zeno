@@ -1,9 +1,11 @@
+// biome-ignore-all lint/style/noExcessiveClassesPerFile: SessionRevokedError is the UnauthenticatedError the clients throw for a revoked session.
 // https://orm.drizzle.team/docs/rls#using-with-supabase
 import type { JwtPayload, SupabaseClient } from "@supabase/supabase-js"
 import type { AnyRelations, EmptyRelations } from "drizzle-orm"
 import { is, SQL, sql } from "drizzle-orm"
 import type { DrizzlePgConfig } from "drizzle-orm/pg-core"
-import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js"
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js"
+import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
 import { createRlsQueryClient } from "./rls-query-client.ts"
 

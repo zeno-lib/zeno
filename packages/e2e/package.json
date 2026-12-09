@@ -40,15 +40,15 @@
     "verify-deps": "node ./dist/cli.mjs verify-deps"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.0",
-    "@types/node": "^26.6.6",
+    "@playwright/test": "1.65.2",
+    "@types/node": "^26.6.11",
     "@zeno-lib/docs": "workspace:*",
     "@zeno-lib/test": "workspace:*",
     "@zeno-lib/typescript": "workspace:^",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.8",
     "typescript": "7.0.2",
-    "vite": "8.3.8",
-    "vitest": "5.1.0"
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "@playwright/test": ">=1"
