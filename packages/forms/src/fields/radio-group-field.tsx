@@ -47,6 +47,8 @@ function RadioGroupField({
   const id = useId()
   const errorId = `${id}-error`
   const descriptionId = `${id}-description`
+  // A `role="radiogroup"` isn't named by a `<label>`; `aria-labelledby` names it.
+  const labelId = label ? `${id}-label` : undefined
   const isInvalid = useIsInvalid(field)
   const hideErrors = useHideFieldErrors(field)
   const showError = isInvalid && !hideErrors
@@ -62,7 +64,7 @@ function RadioGroupField({
       data-invalid={isInvalid}
     >
       {label && (
-        <FieldLabel>
+        <FieldLabel id={labelId}>
           {label}
           {isRequired && <RequiredIndicator />}
         </FieldLabel>
@@ -73,6 +75,7 @@ function RadioGroupField({
           [showError, errorId]
         )}
         aria-invalid={isInvalid || undefined}
+        aria-labelledby={labelId}
         aria-required={requiresValue || undefined}
         disabled={isDisabled}
         name={field.name}
