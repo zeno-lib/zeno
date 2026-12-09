@@ -108,11 +108,21 @@ A few findings depend on names that only your repo knows:
 
 ## Existing complexity
 
-A repo that adopts fallow usually has functions above the complexity limits. To fail only on new ones, save a health baseline once, commit it, and pass it to every run:
+A repo that adopts fallow usually has functions above the complexity limits. To fail only on new ones, save a health baseline once and commit it:
 
 ```bash
 pnpm exec fallow health --save-baseline fallow-baselines/health.json --baseline-mode identity
-pnpm exec fallow --health-baseline fallow-baselines/health.json --baseline-mode identity
 ```
 
-In `identity` mode, the baseline lists each function by file and name, so a new complex function fails the run even in a file that already has one. Once you simplify a function, `fallow baselines prune --health-baseline fallow-baselines/health.json` drops its entry. Never save the baseline again just to make a run pass.
+Then name it in `.fallowrc.jsonc`, so that every command reads it, `fallow audit` and `fallow baselines prune` included. The `baselines` key needs fallow 3.53.0 or later.
+
+```jsonc title=".fallowrc.jsonc"
+{
+  "extends": "npm:@zeno-lib/fallow",
+  "baselines": { "health": "fallow-baselines/health.json" }
+}
+```
+
+The baseline mode has no config key, so run `pnpm exec fallow --baseline-mode identity`. In `identity` mode, the baseline lists each function by file and name, so a new complex function fails the run even in a file that already has one.
+
+Once you simplify a function, `pnpm exec fallow baselines prune` drops its entry. Never save the baseline again just to make a run pass. A function that you rename or move counts as new: save the baseline again in that change, and check that its diff only renames that entry.

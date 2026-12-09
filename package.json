@@ -10,7 +10,7 @@
     "dev": "turbo dev",
     "e2e": "NODE_ENV=test && turbo run e2e",
     "e2e:watch": "NODE_ENV=test && turbo run dev e2e:watch",
-    "fallow": "fallow --health-baseline fallow-baselines/health.json --baseline-mode identity",
+    "fallow": "fallow --baseline-mode identity",
     "lint": "ultracite check",
     "lint:fix": "ultracite fix",
     "prerelease:beta:enter": "changeset pre enter beta",

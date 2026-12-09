@@ -15,5 +15,7 @@
   "health": {
     // The shadcn primitives, which Zeno mirrors and doesn't refactor.
     "ignore": ["packages/ui/src/**"]
-  }
+  },
+  // Every command reads it. `pnpm fallow` adds `--baseline-mode identity`, which has no key.
+  "baselines": { "health": "fallow-baselines/health.json" }
 }
