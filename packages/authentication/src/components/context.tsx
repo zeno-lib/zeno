@@ -69,27 +69,20 @@ interface AuthState {
   setCode: Dispatch<SetStateAction<string>>
   setEmail: Dispatch<SetStateAction<string>>
   setPassword: Dispatch<SetStateAction<string>>
-  /** The provider's client, for the flows that call Auth themselves (OAuth). */
-  supabase: SupabaseClient | null
+  /** The provider's client, for the flows that call Auth themselves. */
+  supabase: SupabaseClient
 }
 
-const defaultHandleSubmit = () => Promise.resolve()
-const defaultAuthState: AuthState = {
-  baseUrl: "",
-  code: "",
-  email: "",
-  handleSubmit: () => defaultHandleSubmit,
-  loading: false,
-  password: "",
-  refusedEmail: null,
-  setCode: () => "",
-  setEmail: () => "",
-  setPassword: () => "",
-  supabase: null,
-}
+const AuthFormContext = createContext<AuthState | null>(null)
 
-const AuthFormContext = createContext<AuthState>(defaultAuthState)
-export const useAuthForm = () => useContext(AuthFormContext)
+/** The auth form state. Every flow renders under `AuthProvider`. */
+export const useAuthForm = () => {
+  const state = useContext(AuthFormContext)
+  if (!state) {
+    throw new Error("The auth flows render under AuthProvider")
+  }
+  return state
+}
 
 interface AuthFields {
   code: string
@@ -244,16 +237,13 @@ interface AuthProviderProps {
    * `refusedNotice`: that does reveal it, so decide it for your audience.
    */
   onMagicLinkRefused?: (email: string) => boolean | undefined
-  resetPasswordRedirectPath?: string
   supabase: SupabaseClient
-  verifyRedirectPath?: string
 }
 
 export const AuthProvider = ({
   appBaseUrl,
   children,
   onMagicLinkRefused,
-  verifyRedirectPath: _verifyRedirectPath = "/verify",
   supabase,
 }: AuthProviderProps) => {
   const [loading, setLoading] = useState(false)

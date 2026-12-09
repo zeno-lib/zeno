@@ -10,11 +10,7 @@ type AuthProviderProps = ComponentProps<typeof AuthProvider>
 interface AuthLayoutProps
   extends Pick<
     AuthProviderProps,
-    | "appBaseUrl"
-    | "onMagicLinkRefused"
-    | "resetPasswordRedirectPath"
-    | "supabase"
-    | "verifyRedirectPath"
+    "appBaseUrl" | "onMagicLinkRefused" | "supabase"
   > {
   children: ReactNode
   footer?: ReactNode
@@ -33,19 +29,15 @@ export function AuthLayout({
   Logo,
   LocaleToggle,
   onMagicLinkRefused,
-  resetPasswordRedirectPath,
   supabase,
   ThemeToggle,
   title,
-  verifyRedirectPath,
 }: Readonly<AuthLayoutProps>) {
   return (
     <AuthProvider
       appBaseUrl={appBaseUrl}
       onMagicLinkRefused={onMagicLinkRefused}
-      resetPasswordRedirectPath={resetPasswordRedirectPath}
       supabase={supabase}
-      verifyRedirectPath={verifyRedirectPath}
     >
       <main className="flex min-h-screen flex-1 flex-col lg:flex-row">
         <Welcome className="hidden lg:flex" imageUrl={imageUrl} title={title} />

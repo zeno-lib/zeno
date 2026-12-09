@@ -59,10 +59,6 @@ export function OAuthButton({
 
   // On success the browser leaves for the provider, so the button stays loading.
   const handleClick = async () => {
-    if (!supabase) {
-      fail("Mount AuthProvider around the sign-in flow.")
-      return
-    }
     setLoading(true)
     try {
       // Read at click time, so the button needs no `Suspense`.

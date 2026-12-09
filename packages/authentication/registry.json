@@ -401,10 +401,26 @@
     },
     {
       "dependencies": [
-        "@supabase/supabase-js"
+        "@supabase/supabase-js",
+        "sonner"
       ],
       "description": "Sign-out control.",
       "files": [
+        {
+          "path": "src/components/context.tsx",
+          "target": "@components/auth/components/context.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/confirm/safe-next-path.ts",
+          "target": "@components/auth/confirm/safe-next-path.ts",
+          "type": "registry:component"
+        },
         {
           "path": "src/sign-out/index.tsx",
           "target": "@components/auth/sign-out/index.tsx",
@@ -413,6 +429,7 @@
       ],
       "name": "sign-out",
       "registryDependencies": [
+        "sonner",
         "spinner"
       ],
       "title": "Sign out",
