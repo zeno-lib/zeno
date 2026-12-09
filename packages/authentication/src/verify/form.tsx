@@ -38,7 +38,11 @@ export function VerifyForm({
   title,
 }: VerifyFormProps) {
   const searchParams = useSearchParams()
-  const codeView = CODE_VIEWS[searchParams.get("type") ?? ""]
+  const type = searchParams.get("type") ?? ""
+  // `type` comes from the URL: only the table's own keys, never `constructor`.
+  const codeView = Object.hasOwn(CODE_VIEWS, type)
+    ? CODE_VIEWS[type]
+    : undefined
   const isCodeFallback = searchParams.get("fallback") === "code"
 
   if (codeView && isCodeFallback && !isRequestedHere) {

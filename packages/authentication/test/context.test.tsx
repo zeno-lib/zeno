@@ -12,7 +12,6 @@ const push = vi.fn()
 const toastError = vi.fn()
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/sign-in",
   useRouter: () => ({ push }),
 }))
 vi.mock("sonner", () => ({
@@ -32,24 +31,23 @@ const MagicLinkForm = () => {
   )
 }
 
+const failingWith = (code: string) =>
+  ({
+    auth: {
+      signInWithOtp: () =>
+        Promise.resolve({ error: { code, message: `Auth says ${code}` } }),
+    },
+  }) as unknown as SupabaseClient
+
 // Supabase's answer when `shouldCreateUser: false` meets an unknown email.
-const refusingSupabase = {
-  auth: {
-    signInWithOtp: () =>
-      Promise.resolve({
-        error: { code: "otp_disabled", message: "Signups not allowed for otp" },
-      }),
-  },
-} as unknown as SupabaseClient
+const refusingSupabase = failingWith("otp_disabled")
 
 const submit = (
-  onMagicLinkRefused?: (email: string) => boolean | undefined
+  onMagicLinkRefused?: (email: string) => boolean | undefined,
+  supabase = refusingSupabase
 ) => {
   render(
-    <AuthProvider
-      onMagicLinkRefused={onMagicLinkRefused}
-      supabase={refusingSupabase}
-    >
+    <AuthProvider onMagicLinkRefused={onMagicLinkRefused} supabase={supabase}>
       <MagicLinkForm />
     </AuthProvider>
   )
@@ -68,6 +66,12 @@ describe("a magic link refused for an unknown email", () => {
 
   it("looks like a sent link, so the form reveals no account", async () => {
     submit()
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/email-sent"))
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  it("answers the per-address email limit, which only an account reaches, the same way", async () => {
+    submit(undefined, failingWith("over_email_send_rate_limit"))
     await waitFor(() => expect(push).toHaveBeenCalledWith("/email-sent"))
     expect(toastError).not.toHaveBeenCalled()
   })

@@ -87,9 +87,10 @@ the magic link and the password when both are listed:
 
 The magic link never creates an account (`shouldCreateUser: false`). When no account has the email,
 the flow still goes to `/email-sent`, as if the link were sent, so the form never tells anyone which
-emails have an account. An app whose users can't sign up anyway may prefer to say so: return `true`
-from `AuthProvider`'s `onMagicLinkRefused` to stay on the form, and render a message through
-`SignIn`'s `refusedNotice`. That does reveal whether an account exists, so decide it for your
+emails have an account. Auth's per-address email limit, which only an address with an account
+reaches, gets the same answer. An app whose users can't sign up anyway may prefer to say so: return
+`true` from `AuthProvider`'s `onMagicLinkRefused` to stay on the form, and render a message through
+`SignIn`'s `refusedNotice` (a short default shows without it). That does reveal whether an account exists, so decide it for your
 audience:
 
 ```tsx
@@ -165,7 +166,9 @@ A code from a magic link signs the user in and goes to `next`; a code from a res
 ## The error page
 
 `ErrorContainer` renders `/error`. Pass it the `error` query parameter, and an `onError` to report
-unexpected errors (an expired link is the user's to fix, so it is not reported). The message comes
+unexpected errors (an expired link is the user's to fix, and a visit without `error` has nothing to
+report, so neither is; filter the rest yourself, such as `access_denied` from a user who cancelled at
+the provider). The message comes
 from the URL, so the page shows it as a detail line and never as its title:
 
 ```tsx title="app/(auth)/error/page.tsx"

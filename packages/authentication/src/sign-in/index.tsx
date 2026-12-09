@@ -50,7 +50,8 @@ const OAuthButtons = ({
       <OAuthButton
         callbackPath={callbackPath}
         entry={entry}
-        key={entry.method}
+        // The same provider may come twice, such as two Workspace domains.
+        key={`${entry.method}:${entry.label ?? ""}:${JSON.stringify(entry.queryParams ?? {})}`}
       />
     ))}
     {withDivider && (
@@ -117,7 +118,7 @@ export function SignIn({
   methods?: SignInMethods
   /**
    * Shown under the email when `AuthProvider`'s `onMagicLinkRefused` kept the
-   * user on the form, until they edit the email.
+   * user on the form, until they edit the email. A short default otherwise.
    */
   refusedNotice?: (email: string) => ReactNode
   title?: string
@@ -135,8 +136,7 @@ export function SignIn({
   const { email, handleSubmit, loading, refusedEmail } = useAuthForm()
   const submitLabel =
     (mode === "magic-link" ? magicLink : password)?.submitLabel ?? "Sign in"
-  const showRefused =
-    refusedNotice && mode === "magic-link" && refusedEmail === email
+  const showRefused = mode === "magic-link" && refusedEmail === email
 
   return (
     <Container
@@ -168,7 +168,12 @@ export function SignIn({
           )}
         >
           <EmailInput />
-          {showRefused && refusedNotice(email)}
+          {showRefused &&
+            (refusedNotice?.(email) ?? (
+              <p className="text-destructive text-sm" role="alert">
+                No account uses this email. Check its spelling.
+              </p>
+            ))}
           {mode === "password" && <PasswordInput />}
           <div className="flex flex-col gap-2">
             <Button disabled={loading} type="submit">

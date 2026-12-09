@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { getNextPath, useAuthForm } from "../components/context"
@@ -37,8 +37,20 @@ export function OAuthButton({
   callbackPath: string
   entry: OAuthMethod
 }) {
-  const { supabase } = useAuthForm()
+  const { baseUrl, loading: formLoading, supabase } = useAuthForm()
   const [loading, setLoading] = useState(false)
+
+  // Back from the provider, the browser may restore this page from its
+  // back/forward cache, state included: free the button again.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setLoading(false)
+      }
+    }
+    globalThis.addEventListener("pageshow", onPageShow)
+    return () => globalThis.removeEventListener("pageshow", onPageShow)
+  }, [])
 
   const fail = (message: string) => {
     toast.error(message)
@@ -54,7 +66,8 @@ export function OAuthButton({
     setLoading(true)
     try {
       // Read at click time, so the button needs no `Suspense`.
-      const redirectTo = new URL(callbackPath, globalThis.location.origin)
+      // The origin the email flows send users back to, too.
+      const redirectTo = new URL(callbackPath, baseUrl)
       const next = getNextPath()
       if (next) {
         redirectTo.searchParams.set("next", next)
@@ -77,7 +90,7 @@ export function OAuthButton({
 
   return (
     <Button
-      disabled={loading}
+      disabled={loading || formLoading}
       onClick={handleClick}
       type="button"
       variant="outline"

@@ -1,14 +1,15 @@
 "use client"
 
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { usePathname, useRouter } from "next/navigation"
+import { useRouter } from "next/navigation"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
+  useMemo,
   useState,
+  useTransition,
 } from "react"
 import { toast } from "sonner"
 import { safeNextPath } from "../confirm/safe-next-path"
@@ -51,6 +52,8 @@ export type AuthView =
   | "verify-recovery"
 
 interface AuthState {
+  /** Where Auth sends the user back to: `appBaseUrl`, or this page's origin. */
+  baseUrl: string
   code: string
   email: string
   handleSubmit: (
@@ -72,6 +75,7 @@ interface AuthState {
 
 const defaultHandleSubmit = () => Promise.resolve()
 const defaultAuthState: AuthState = {
+  baseUrl: "",
   code: "",
   email: "",
   handleSubmit: () => defaultHandleSubmit,
@@ -101,15 +105,13 @@ interface AuthError {
 }
 
 interface AuthEffects {
+  /** Pushes `href` in a transition: the form stays loading until it settles. */
+  navigate: (href: string) => void
   onMagicLinkRefused?: (email: string) => boolean | undefined
-  router: ReturnType<typeof useRouter>
   setRefusedEmail: (email: string) => void
 }
 
 interface AuthAction {
-  // Stays loading while the page navigates away, so the form cannot be sent
-  // again (a used code, a second sign-in). The pathname change ends it.
-  keepsLoading?: boolean
   // Handles an error the flow explains itself, instead of a toast. Returns
   // whether it did.
   onError?: (
@@ -121,12 +123,24 @@ interface AuthAction {
   request: (fields: AuthFields) => Promise<{ error: AuthError | null }>
 }
 
+// Too many emails to one address, which only an address with an account reaches.
+const OVER_EMAIL_LIMIT = "over_email_send_rate_limit"
+
 // What each form view asks Supabase, and what follows. Sign-up submission is
 // not wired here: see the commented-out case at the bottom of this file.
 const getAuthActions = (
   supabase: SupabaseClient
 ): Partial<Record<AuthView, AuthAction>> => ({
   "recover-password": {
+    // Auth limits the emails sent to one address, and an address without an
+    // account never reaches that limit: answer it like a success.
+    onError: (error) => {
+      if (error.code !== OVER_EMAIL_LIMIT) {
+        return false
+      }
+      toast.message("Please check your email for a password reset link.")
+      return true
+    },
     onSuccess: () => {
       rememberSignInRequest()
       toast.message("Please check your email for a password reset link.")
@@ -135,9 +149,9 @@ const getAuthActions = (
       supabase.auth.resetPasswordForEmail(email, { redirectTo }),
   },
   "reset-password": {
-    onSuccess: ({ router }) => {
+    onSuccess: ({ navigate }) => {
       toast.message("Password updated successfully")
-      router.push("/")
+      navigate("/")
     },
     request: ({ password }) => supabase.auth.updateUser({ password }),
   },
@@ -145,25 +159,31 @@ const getAuthActions = (
     // With `shouldCreateUser: false`, an email no account has fails with
     // `otp_disabled`. Telling the user so would tell anyone which emails have
     // an account, so the flow goes on as if the link were sent, unless the
-    // app's `onMagicLinkRefused` asks to stay on the form.
+    // app's `onMagicLinkRefused` asks to stay on the form. The per-address
+    // email limit only an account can reach gets the same answer: a link was
+    // sent moments ago.
     onError: (
       error,
       { email },
-      { onMagicLinkRefused, router, setRefusedEmail }
+      { navigate, onMagicLinkRefused, setRefusedEmail }
     ) => {
+      if (error.code === OVER_EMAIL_LIMIT) {
+        navigate("/email-sent")
+        return true
+      }
       if (error.code !== "otp_disabled") {
         return false
       }
       if (onMagicLinkRefused?.(email) === true) {
         setRefusedEmail(email)
       } else {
-        router.push("/email-sent")
+        navigate("/email-sent")
       }
       return true
     },
-    onSuccess: ({ router }) => {
+    onSuccess: ({ navigate }) => {
       rememberSignInRequest()
-      router.push("/email-sent")
+      navigate("/email-sent")
     },
     request: ({ email, redirectTo }) => {
       // The email's `{{ .RedirectTo }}`, which the template passes on as `next`.
@@ -180,8 +200,7 @@ const getAuthActions = (
     },
   },
   "sign-in-password": {
-    keepsLoading: true,
-    onSuccess: ({ router }) => router.push(getNextPath() ?? "/"),
+    onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
     request: ({ email, password }) =>
       supabase.auth.signInWithPassword({ email, password }),
   },
@@ -189,35 +208,29 @@ const getAuthActions = (
   // not ask for the link. No `token_hash` is involved, so nothing secret lands
   // in the browser history.
   verify: {
-    keepsLoading: true,
-    onSuccess: ({ router }) => router.push(getNextPath() ?? "/"),
+    onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
     request: ({ code, email }) =>
       supabase.auth.verifyOtp({ email, token: code, type: "email" }),
   },
   // The code from a password reset email: it signs the user in for the reset.
   "verify-recovery": {
-    keepsLoading: true,
-    onSuccess: ({ router }) => router.push("/reset-password"),
+    onSuccess: ({ navigate }) => navigate("/reset-password"),
     request: ({ code, email }) =>
       supabase.auth.verifyOtp({ email, token: code, type: "recovery" }),
   },
 })
 
-/** Runs `action`, and returns whether the form keeps loading for a redirect. */
 async function runAction(
   action: AuthAction,
   fields: AuthFields,
   effects: AuthEffects
-): Promise<boolean> {
+): Promise<void> {
   const { error } = await action.request(fields)
   if (!error) {
     action.onSuccess?.(effects)
-    return action.keepsLoading ?? false
-  }
-  if (!action.onError?.(error, fields, effects)) {
+  } else if (!action.onError?.(error, fields, effects)) {
     toast.error(error.message)
   }
-  return false
 }
 
 interface AuthProviderProps {
@@ -249,30 +262,30 @@ export const AuthProvider = ({
   const [code, setCode] = useState("")
   const [refusedEmail, setRefusedEmail] = useState<string | null>(null)
   const router = useRouter()
-  const pathname = usePathname()
+  // A redirect after a success keeps the form loading until it settles, so the
+  // form cannot be sent again meanwhile (a used code, a second sign-in), and
+  // is free again even when the navigation lands back on the same page.
+  const [isNavigating, startTransition] = useTransition()
+  const navigate = useCallback(
+    (href: string) => startTransition(() => router.push(href)),
+    [router]
+  )
+  const actions = useMemo(() => getAuthActions(supabase), [supabase])
   const redirectTo = appBaseUrl || getBaseUrl()
-
-  // The provider outlives a navigation between the auth screens, so a form
-  // that kept loading for its redirect is released once the page changed.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on each pathname change on purpose
-  useEffect(() => {
-    setLoading(false)
-  }, [pathname])
 
   const handleSubmit = useCallback(
     (view: AuthView) => async (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault()
-      const action = getAuthActions(supabase)[view]
+      const action = actions[view]
       if (!action) {
         return
       }
       setLoading(true)
-      let keepsLoading = false
       try {
-        keepsLoading = await runAction(
+        await runAction(
           action,
           { code, email, password, redirectTo },
-          { onMagicLinkRefused, router, setRefusedEmail }
+          { navigate, onMagicLinkRefused, setRefusedEmail }
         )
       } catch (error) {
         if (error instanceof Error) {
@@ -280,21 +293,20 @@ export const AuthProvider = ({
         }
         throw error
       } finally {
-        if (!keepsLoading) {
-          setLoading(false)
-        }
+        setLoading(false)
       }
     },
-    [code, email, onMagicLinkRefused, password, redirectTo, router, supabase]
+    [actions, code, email, navigate, onMagicLinkRefused, password, redirectTo]
   )
 
   return (
     <AuthFormContext.Provider
       value={{
+        baseUrl: redirectTo,
         code,
         email,
         handleSubmit,
-        loading,
+        loading: loading || isNavigating,
         password,
         refusedEmail,
         setCode,

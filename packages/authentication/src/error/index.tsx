@@ -15,14 +15,16 @@ export async function ErrorContainer({
   error?: string
   /**
    * Reports an unexpected error, such as to Sentry. An expired link is the
-   * user's to fix, and the page says how, so it is not reported. The message
-   * comes from the URL: anyone can craft it.
+   * user's to fix, and the page says how, and a visit without an `error` has
+   * nothing to report, so neither is. The message comes from the URL, so anyone
+   * can craft it: filter what you count, such as a user who cancelled at the
+   * provider (`access_denied`).
    */
   onError?: (error: Error) => void
 }) {
-  if (!isExpiredLinkError(error)) {
+  if (error && !isExpiredLinkError(error)) {
     // Wrapped in an Error, so a tracker groups and titles it by message.
-    onError?.(new Error(error || "Unknown authentication error"))
+    onError?.(new Error(error))
   }
   const supabase = await createClient()
   const {

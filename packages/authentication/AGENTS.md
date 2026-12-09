@@ -34,7 +34,8 @@ rationale is in the docstring at the top of `src/verify/index.tsx`.
   sign-in create accounts.
 - **A refused magic link reveals nothing by default.** `otp_disabled` (no account has the email)
   goes to `/email-sent` like a success, never to a toast with Auth's message. Only the app's
-  `onMagicLinkRefused` returning `true` may keep the user on the form.
+  `onMagicLinkRefused` returning `true` may keep the user on the form. So does
+  `over_email_send_rate_limit` (in recovery too): only an address with an account reaches it.
 - **Surface failures with `toast.error`**, and only re-throw after notifying. The host app must render
   `<Toaster />`.
 - **The flows push to `/email-sent`, `/confirm?token_hash=…&type=…`, `/reset-password` and
