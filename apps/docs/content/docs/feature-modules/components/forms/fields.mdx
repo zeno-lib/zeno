@@ -31,6 +31,7 @@ import {
   SwitchFieldPreview,
   TextAreaFieldPreview,
   YearFieldPreview,
+  YesNoFieldPreview,
 } from "@/components/forms/field-previews"
 
 Every shipped field handles its own label, description, and error message,
@@ -511,6 +512,27 @@ import { RadioGroupFieldItem } from "@zeno-lib/forms/create-form"
 Each item's `value` is stored as is, so `value={true}` or `value={2}` gives a
 boolean or a number, not a string. Nothing picked is `undefined`.
 
+## Yes/no field
+
+`YesNoField` is a boolean as two radios side by side: "Yes" stores `true` and
+"No" stores `false`. It takes `RadioGroupField`'s props, without `children`.
+Nothing picked is the field's value as is, so a required answer can start
+empty (`null`) rather than defaulting to either.
+
+<Preview>
+  <YesNoFieldPreview />
+
+```tsx
+<YesNoField label="Ship to the billing address?" name="sameAddress" />
+```
+
+</Preview>
+
+`yesLabel` and `noLabel` change the radios' labels. Set them for your app's
+language once, in
+[`defaultProps`](/docs/feature-modules/components/forms#default-props):
+`YesNoField: { noLabel: "Non", yesLabel: "Oui" }`.
+
 ## Slider field
 
 `SliderField` wraps `@zeno-lib/ui/slider`. The form value is a `number` for a
@@ -778,6 +800,44 @@ maps them in `render`:
       onChange={(event) => onChange(event.target.value)}
       value={value ?? ""}
     />
+  )}
+/>
+```
+
+#### Inputs that report `onChange({ target: { value } })`
+
+For an input that reports its value as a native input does, through
+`onChange({ target: { value } })`, and types its own `value`,
+`inputControlProps` from `@zeno-lib/forms/lib/control-props` does that
+mapping. It passes the field's empty value as `undefined`, and types `value`
+as `never` so any such input accepts it:
+
+```tsx
+import { inputControlProps } from "@zeno-lib/forms/lib/control-props"
+
+<ControlField
+  label="Country"
+  name="country"
+  render={(control) => <CountryInput {...inputControlProps(control)} />}
+/>
+```
+
+A date input of that kind usually reports the picked day's local midnight as a
+timestamp (`toISOString()`) and reads its `value` through `new Date(value)`.
+Bound as is to a `YYYY-MM-DD` field, it would store the day before anywhere
+east of UTC, and show the day before anywhere west of it.
+`dateInputControlProps(control, valueType)` stores the picked day as
+[`valueType`](#dates-as-strings) says, as `DatePickerField` does, and hands
+the input that day's local midnight:
+
+```tsx
+import { dateInputControlProps } from "@zeno-lib/forms/lib/control-props"
+
+<ControlField
+  label="Due date"
+  name="dueDate"
+  render={(control) => (
+    <DateInput {...dateInputControlProps(control, "iso-date")} />
   )}
 />
 ```
