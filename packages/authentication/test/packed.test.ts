@@ -27,16 +27,21 @@ let manifest: { exports: Record<string, string | Record<string, string>> }
 
 beforeAll(() => {
   appDir = mkdtempSync(join(tmpdir(), "zeno-authentication-packed-"))
-  execFileSync("pnpm", ["pack", "--pack-destination", appDir], {
-    cwd: packageDir,
-    stdio: "ignore",
-  })
+  // `build` made `dist/` already: packing without `prepack` leaves it alone.
+  execFileSync(
+    "pnpm",
+    ["pack", "--ignore-scripts", "--pack-destination", appDir],
+    { cwd: packageDir }
+  )
   const tarball = readdirSync(appDir).find((file) => file.endsWith(".tgz"))
+  if (!tarball) {
+    throw new Error(`pnpm pack wrote no tarball to ${appDir}`)
+  }
   installed = join(appDir, "node_modules/@zeno-lib/authentication")
   mkdirSync(installed, { recursive: true })
   execFileSync("tar", [
     "-xzf",
-    join(appDir, String(tarball)),
+    join(appDir, tarball),
     "-C",
     installed,
     "--strip-components=1",
@@ -47,7 +52,7 @@ beforeAll(() => {
     symlinkSync(realpathSync(join(packageDir, "node_modules", name)), link)
   }
   manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"))
-}, 60_000)
+})
 
 afterAll(() => rmSync(appDir, { force: true, recursive: true }))
 

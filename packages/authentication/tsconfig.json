@@ -6,6 +6,5 @@
       "@/lib/*": ["../ui/src/lib/*"],
       "@/hooks/*": ["../ui/src/hooks/*"]
     }
-  },
-  "exclude": ["dist", "node_modules", "test/typed-routes"]
+  }
 }

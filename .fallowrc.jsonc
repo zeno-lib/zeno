@@ -13,7 +13,7 @@
     "@zeno-lib/docs"
   ],
   // `next typegen` reads this app's routes by path; only `tsc` checks it.
-  "entry": ["packages/authentication/test/typed-routes/app/**"],
+  "supportEntry": ["packages/authentication/test/typed-routes/app/**"],
   "ignoreExports": [
     {
       "file": "packages/authentication/test/typed-routes/app/**/route.ts",

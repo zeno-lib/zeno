@@ -7,7 +7,7 @@ import { appOrigins } from "./app-origins"
 import { errorPath } from "./error-path"
 import { safeNextPath } from "./safe-next-path"
 
-const defaultNexts: Record<EmailOtpType, string> = {
+const defaultNexts: Record<EmailOtpType, Route> = {
   email: "/",
   email_change: "/",
   invite: "/reset-password",
@@ -39,7 +39,7 @@ export async function getRoute(request: NextRequest) {
       redirect(errorPath(error.message))
     } else {
       // redirect user to specified redirect URL or root of app
-      redirect(next as Route)
+      redirect(next)
     }
   }
 

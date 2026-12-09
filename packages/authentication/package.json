@@ -23,10 +23,9 @@
   ],
   "scripts": {
     "build": "tsdown",
-    "dev": "tsdown --watch --no-clean",
     "prepack": "tsdown",
     "test": "vitest --run",
-    "types:check": "tsc --noEmit && next typegen test/typed-routes && tsc --noEmit --project test/typed-routes"
+    "types:check": "next typegen test/typed-routes && tsc --noEmit --project test/typed-routes"
   },
   "dependencies": {
     "@zeno-lib/supabase": "workspace:^"
