@@ -2,12 +2,7 @@
 import * as z from "zod"
 import type { ActionSchema, OutputSchema } from "./define-action.ts"
 import type { PageInput, PageLimits } from "./pages.ts"
-
-/**
- * An argument that takes `null` as left out, since a model often sends `null`
- * for an argument it skips.
- */
-const nullAsMissing = (value: unknown) => value ?? undefined
+import { extendOwnSchema, nullAsMissing } from "./query-schema.ts"
 
 // `limit` or `offset`.
 const pagingArgument = (
@@ -27,15 +22,6 @@ const pagingArgument = (
   )
 }
 
-/** `extended` with `schema`'s metadata, which `safeExtend` leaves behind. */
-const withMetaOf = <TExtended extends z.ZodType>(
-  extended: TExtended,
-  schema: z.ZodType
-): TExtended => {
-  const meta = schema.meta()
-  return meta ? extended.meta(meta) : extended
-}
-
 /**
  * A paged query's schema: its own Zod object plus `limit` and `offset`, checked
  * against `limits` and defaulted.
@@ -45,29 +31,39 @@ export function withPageSchema<TInput, TParsedInput>(
   schema: ActionSchema<TInput, TParsedInput>,
   limits: PageLimits
 ): ActionSchema<TInput & Partial<PageInput>, TParsedInput & PageInput> {
-  // `defineQuery`'s types make a paged query's schema a Zod object.
-  const object = schema as unknown as z.ZodObject
-  if ("limit" in object.shape || "offset" in object.shape) {
-    throw new TypeError(
-      `"${name}": paged adds limit and offset to its schema, which can't hold them already`
-    )
-  }
   const { defaultLimit, maxLimit, maxOffset } = limits
-  return withMetaOf(
-    object.safeExtend({
+  return extendOwnSchema(
+    name,
+    schema,
+    {
       limit: pagingArgument("limit", 1, maxLimit, defaultLimit).describe(
         `How many rows to return, ${defaultLimit} by default, at most ${maxLimit}`
       ),
       offset: pagingArgument("offset", 0, maxOffset, 0).describe(
         "How many rows to skip, to page past the first limit: the next page starts at this offset plus the limit"
       ),
-    }),
-    object
+    },
+    "paged"
   ) as unknown as ActionSchema<
     TInput & Partial<PageInput>,
     TParsedInput & PageInput
   >
 }
+
+/**
+ * The schema of a page of `item`s, `{ items, total, hasMore }`, as a page of a
+ * paged query and a `list()` answer it. `about` says what `total` and `hasMore`
+ * count.
+ */
+export const pageSchemaOf = <TItem extends z.ZodType>(
+  item: TItem,
+  about: { readonly hasMore: string; readonly total: string }
+) =>
+  z.object({
+    hasMore: z.boolean().describe(about.hasMore),
+    items: z.array(item),
+    total: z.int().min(0).describe(about.total),
+  })
 
 /**
  * What a paged query's description says of its result and how to page. Past
@@ -86,8 +82,7 @@ export const describePage = (
 
 /** A paged query's `outputSchema`, with one item's schema in `items`. */
 export const pagedOutputSchemaOf = (item: OutputSchema): OutputSchema =>
-  z.object({
-    hasMore: z.boolean().describe("Whether a next page can be read"),
-    items: z.array(item),
-    total: z.int().min(0).describe("How many rows match in all"),
+  pageSchemaOf(item, {
+    hasMore: "Whether a next page can be read",
+    total: "How many rows match in all",
   })

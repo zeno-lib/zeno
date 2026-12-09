@@ -50,6 +50,9 @@ tables:
   request. `createMcpRoute` lists the schema beside the tool, and
   the client decides whether the model sees it. See
   [What a query answers](/docs/core-framework/data-management/database/querying#what-a-query-answers).
+- **Fields the model picks**, so one query answers a list's addresses and a question's debts, each
+  with only those fields. See
+  [Queries whose caller picks the fields](/docs/core-framework/data-management/database/querying#queries-whose-caller-picks-the-fields).
 
 ```typescript title="app/posts/queries.ts"
 export const listPostsQuery = defineQuery({

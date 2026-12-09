@@ -24,11 +24,67 @@ export type QueryInput<
   TName extends keyof TQueries,
 > = Parameters<TQueries[TName]>[0]
 
-/** What `name` resolves to. */
+// A query with `defaultFields` (`@zeno-lib/db`) carries a `"~fields"` key, as
+// a type only: the paths it takes, and `outputByFields`, which maps `fields`
+// to its `output`. This package doesn't import `@zeno-lib/db`, so only these
+// keys are shared: change them with its `FieldsMarker` and `OutputByFields`.
+type FieldsMarkerOf<TQuery> = TQuery extends {
+  readonly "~fields"?: infer TMarker
+}
+  ? unknown extends TMarker
+    ? never
+    : NonNullable<TMarker>
+  : never
+
+type OutputFor<TOutputByFields, TFields> = TOutputByFields & {
+  readonly fields: TFields
+} extends {
+  readonly output: infer TFieldsOutput
+}
+  ? TFieldsOutput
+  : never
+
+/**
+ * What `name` takes as `fields`, for a query with `defaultFields`: its paths,
+ * or `"all"`. A query without `defaultFields` takes none.
+ */
+export type QueryFields<
+  TQueries extends QueryMap,
+  TName extends keyof TQueries,
+> = [FieldsMarkerOf<TQueries[TName]>] extends [never]
+  ? never
+  : FieldsMarkerOf<TQueries[TName]> extends { readonly paths: infer TPath }
+    ? readonly TPath[] | "all"
+    : never
+
+/**
+ * What `name` resolves to. For a query with `defaultFields`, the output for
+ * `TFields`, its default fields without, each as the query's `run` resolves to
+ * it.
+ */
 export type QueryData<
   TQueries extends QueryMap,
   TName extends keyof TQueries,
-> = Awaited<ReturnType<TQueries[TName]>>
+  TFields = undefined,
+> = [FieldsMarkerOf<TQueries[TName]>] extends [never]
+  ? Awaited<ReturnType<TQueries[TName]>>
+  : FieldsMarkerOf<TQueries[TName]> extends {
+        readonly outputByFields: infer TOutputByFields
+      }
+    ? OutputFor<TOutputByFields, TFields>
+    : never
+
+/** What a call of `name` takes, with `fields` as the call's `TFields`. */
+export type QueryCallInput<
+  TQueries extends QueryMap,
+  TName extends keyof TQueries,
+  TFields,
+> = [FieldsMarkerOf<TQueries[TName]>] extends [never]
+  ? QueryInput<TQueries, TName>
+  : Omit<QueryInput<TQueries, TName>, "fields"> &
+      // `fields` given or left out: TypeScript drops `undefined` from what an
+      // optional key infers, so `wide ? ["debts"] : undefined` would lose it.
+      ({ readonly fields: TFields } | { readonly fields?: undefined })
 
 /** A query the route answered with an error status. */
 export class QueryRequestError extends Error {
@@ -43,13 +99,19 @@ export class QueryRequestError extends Error {
   }
 }
 
+/**
+ * `callQuery`. For a query with `defaultFields`, the output has the fields
+ * `input.fields` names, and every row of each list with `input.rows`, so a
+ * query key must hold `fields` and `rows` too.
+ */
 export type QueryCaller<TQueries extends QueryMap> = <
   TName extends keyof TQueries & string,
+  const TFields extends QueryFields<TQueries, TName> | undefined = undefined,
 >(
   name: TName,
-  input: QueryInput<TQueries, TName>,
+  input: QueryCallInput<TQueries, TName, TFields>,
   context?: QueryCallContext
-) => Promise<QueryData<TQueries, TName>>
+) => Promise<QueryData<TQueries, TName, TFields>>
 
 /**
  * Builds the browser side of `createQueryRoute`: `callQuery(name, input,
@@ -83,7 +145,13 @@ export function createQueryCaller<TQueries extends QueryMap>({
   /** Where the route is mounted, without the trailing name segment. */
   path: string
 }): QueryCaller<TQueries> {
-  return async (name, input, context = {}) => {
+  // Untyped inside: what it resolves to comes from the route or the bound
+  // server function, which `QueryCaller` types.
+  const callQuery = async (
+    name: string,
+    input: unknown,
+    context: QueryCallContext = {}
+  ): Promise<unknown> => {
     const bound = context.client && getBoundQueries(context.client)
     if (bound) {
       const query = findQuery(bound, name)
@@ -92,7 +160,7 @@ export function createQueryCaller<TQueries extends QueryMap>({
           `callQuery: "${name}" is not in the queries bound to this QueryHydrationBoundary`
         )
       }
-      return (await query(input)) as QueryData<TQueries, typeof name>
+      return await query(input)
     }
     if (typeof window === "undefined") {
       throw new Error(
@@ -131,6 +199,7 @@ export function createQueryCaller<TQueries extends QueryMap>({
 
     return parse(await response.text())
   }
+  return callQuery as QueryCaller<TQueries>
 }
 
 const RELOADED_AT_KEY = "zeno-query:reloaded-at"

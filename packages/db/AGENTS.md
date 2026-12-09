@@ -116,6 +116,10 @@ This node holds what the code and the guide don't make obvious.
 - **Next redacts a thrown server-action error in production.** That's why `defineFormAction` returns
   its failures, and why `FieldValidationError` is only special inside it.
 - **Any `postgres-js` client on the transaction pooler (port 6543) needs `prepare: false`.**
+- **`@zeno-lib/query` reads the type-only `"~fields"` key of a query with `defaultFields` by its shape**
+  (`FieldsMarkerOf` in its `src/query-caller.ts`), since its source doesn't import this package.
+  Change the keys of `FieldsMarker` (`outputByFields` and `paths`) and of `OutputByFields` (`fields`
+  and `output`) on both sides together; `query-caller.test-d.ts` fails if they drift.
 - **`PageRowId` imports `RelationalQueryBuilder` from `drizzle-orm/pg-core/query-builders/query`**, a
   deep, type-only path. After a Drizzle upgrade, `test/find-page.integration.test.ts` stops
   type-checking if `rows` receives `unknown[]` ids.

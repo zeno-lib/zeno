@@ -201,6 +201,33 @@ import * as queries from "@/app/posts/queries"
 Outside such a boundary, a call on the server throws. The hydration gate in `QuerySuspense`
 keeps suspense queries off the server render, as it does for Server Functions.
 
+### Queries whose caller picks the fields
+
+A query with `defaultFields`, whose caller [picks its fields](/docs/core-framework/data-management/database/querying#queries-whose-caller-picks-the-fields),
+answers the fields a call names, and `callQuery` types the output by them: both calls below resolve
+to `id`, `address` and the lender of each debt. A form whose save deletes the rows it isn't sent
+asks for every row of each list with `rows: "all"`, and every other call gets each list's first
+rows, with `total` and `hasMore`. **Put `fields` and `rows` in the query key**: calls that differ
+in either get different outputs, and a form that shared a list's cache entry would start from its
+first rows.
+
+```typescript title="app/properties/query-options.ts"
+const fields = ["address", "debts.lender"] as const
+
+export const propertyQueryOptions = (id: number) =>
+  queryOptions({
+    queryFn: (context) => callQuery("getPropertyQuery", { id, fields }, context),
+    queryKey: ["property", id, fields],
+  })
+
+// The edit form's: every debt, so its save never deletes one it didn't load.
+export const propertyFormQueryOptions = (id: number) =>
+  queryOptions({
+    queryFn: (context) => callQuery("getPropertyQuery", { id, fields, rows: "all" }, context),
+    queryKey: ["property", id, fields, "all"],
+  })
+```
+
 ## Timing presets
 
 Spread a preset as the first property of `queryOptions` instead of inventing a `staleTime`:
