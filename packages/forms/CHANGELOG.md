@@ -1,5 +1,11 @@
 # @zeno-lib/forms
 
+## 0.11.1
+
+### Patch Changes
+
+- 0d4187d: Update `@tanstack/react-form` to 1.33.6 (`@zeno-lib/forms`), and `@testing-library/user-event` to 14.6.14 and `@vitejs/plugin-react` to 6.3.1 (`@zeno-lib/test`).
+
 ## 0.11.0
 
 ### Minor Changes
