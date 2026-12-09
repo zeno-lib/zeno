@@ -16,8 +16,9 @@
       "name": "zeno-next-intl",
       "enablers": ["next-intl"],
       "usedExports": [
+        { "pattern": "i18n/request.{ts,tsx,js,jsx}", "exports": ["default"] },
         {
-          "pattern": "**/i18n/request.{ts,tsx,js,jsx}",
+          "pattern": "src/i18n/request.{ts,tsx,js,jsx}",
           "exports": ["default"]
         }
       ]
