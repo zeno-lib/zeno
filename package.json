@@ -29,7 +29,7 @@
     "@changesets/cli": "^3.1.0",
     "@typescript/typescript6": "^6.0.2",
     "@zeno-lib/fallow": "workspace:*",
-    "fallow": "3.43.2",
+    "fallow": "3.55.0",
     "tsx": "^4.23.15",
     "turbo": "2.11.13",
     "typescript": "7.0.2",
