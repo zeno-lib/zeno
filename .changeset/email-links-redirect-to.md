@@ -5,7 +5,7 @@
 Email links land on the app that asked for them, so one Supabase project can serve several apps.
 
 - **Breaking: the Magic Link and Reset Password templates build the link on `{{ .RedirectTo }}`, not `{{ .SiteURL }}`, and drop `next`.** The flows now always pass Auth the app's bare base URL (`AuthProvider`'s `appBaseUrl`, or the page's origin, with no trailing slash), and a magic link keeps the sign-in page's `next` in a cookie of the browser that asked, which `confirm` follows once the link signs the user in.
-- **Breaking: `confirm` no longer reads `next` from any link** (Invite, Confirm signup and Change email templates included: a `&next=` there is ignored, and the type's default applies), and `/verify` no longer passes one on. It follows the cookie for magic links only, still through `safeNextPath`, and deletes it once a magic link signs in, so a reset link always goes to `/reset-password`. A link opened in another browser, through the code, goes to `/`.
+- **Breaking: `confirm` no longer reads `next` from any link** (Invite, Confirm signup and Change email templates included: a `&next=` there is ignored, and the type's default applies), and `/verify` no longer passes one on. It follows the cookie for `type=magiclink` only, so a reset link always goes to `/reset-password`, still through `safeNextPath`, and deletes it once that link signs in. A link opened in another browser, through the code, goes to `/`.
 
 Migration:
 

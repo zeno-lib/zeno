@@ -40,8 +40,10 @@ export async function getRoute(request: NextRequest) {
     if (type === "magiclink") {
       const cookieStore = await cookies()
       requested = cookieStore.get(SIGN_IN_NEXT_COOKIE)?.value
-      // Spent: a later link opened here must not follow it.
-      cookieStore.delete(SIGN_IN_NEXT_COOKIE)
+      if (requested !== undefined) {
+        // Spent: a later link opened here must not follow it.
+        cookieStore.delete(SIGN_IN_NEXT_COOKIE)
+      }
     }
     // Only a path on this app: a `next` that leaves it would be an open
     // redirect, signed in.
