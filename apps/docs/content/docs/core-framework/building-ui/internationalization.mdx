@@ -1,0 +1,221 @@
+---
+title: Internationalization
+description: Typed next-intl messages, and a check that every locale has every message
+icon: Languages
+status: in progress
+---
+
+Zeno apps translate with [next-intl](https://next-intl.dev/docs). Zeno adds no wrapper around it: the setup below is next-intl's own, with the message types wired in. What next-intl lacks is a check that each locale has the same messages. A message missing from one locale renders as its own key (`Home.Hero.title`) to that locale's users, and nothing fails. `@zeno-lib/i18n` adds that check, as a command for CI.
+
+## What you get
+
+| Import | What it provides |
+|---|---|
+| `zeno-i18n` (bin) | The [`zeno-i18n check`](#checking-every-locale) command |
+| `@zeno-lib/i18n/check` | [`checkMessages()`](#checking-from-a-script-or-a-test), the same check as a function |
+
+## Setup
+
+The examples use two placeholders: `@yourorg` for your monorepo's npm scope, and `messages/` for the directory that holds your message files. Swap in your own names.
+
+### 1. Install
+
+Add next-intl to the app, and the check to the package that holds the messages (the app itself, or a shared package):
+
+```npm
+npm install next-intl
+```
+
+```npm
+npm install --save-dev @zeno-lib/i18n
+```
+
+### 2. Routing and request config
+
+Follow next-intl's [App Router setup](https://next-intl.dev/docs/getting-started/app-router). It ends with the locales in `i18n/routing.ts`:
+
+```typescript title="i18n/routing.ts"
+import { defineRouting } from "next-intl/routing"
+
+export const routing = defineRouting({
+  defaultLocale: "en",
+  locales: ["en", "fr", "de"],
+})
+```
+
+and each request loading its locale's messages in `i18n/request.ts`:
+
+```typescript title="i18n/request.ts"
+import { hasLocale } from "next-intl"
+import { getRequestConfig } from "next-intl/server"
+import { routing } from "./routing"
+
+export default getRequestConfig(async ({ requestLocale }) => {
+  const requested = await requestLocale
+  const locale = hasLocale(routing.locales, requested) ? requested : routing.defaultLocale
+
+  return {
+    locale,
+    messages: (await import(`../messages/${locale}.json`)).default,
+  }
+})
+```
+
+The [`@zeno-lib/fallow` preset](/docs/foundation/getting-started/dead-code) credits this file's `default` export, which only next-intl's plugin imports.
+
+### 3. Typed messages
+
+Declare next-intl's `AppConfig` once, from the routing and from one locale's messages: the reference locale, which every other locale is checked against. Every `useTranslations` and `getTranslations` call is then typed, so a key that doesn't exist fails `tsc`, and `Locale` narrows to your locales:
+
+```typescript title="i18n-env.d.ts"
+import type { routing } from "./i18n/routing"
+import type messages from "./messages/en.json"
+
+declare module "next-intl" {
+  interface AppConfig {
+    Locale: (typeof routing.locales)[number]
+    Messages: typeof messages
+  }
+}
+```
+
+The file must be in the app's `tsconfig.json` `include`, which a root-level `*.d.ts` usually is. Restart the editor's TypeScript server if the types don't show up.
+
+This types the keys, not the ICU arguments: `t("greeting")` compiles even when the message needs `{name}`. To type the arguments as well, turn on next-intl's experimental [`createMessagesDeclaration`](https://next-intl.dev/docs/workflows/typescript#messages-arguments), which generates a `messages/en.d.json.ts` on `next dev`, `next build` and `next typegen`. Gitignore that file.
+
+#### Locales and messages in a shared package
+
+When several apps share the locales and messages, the shared package exports them, and the `AppConfig` declaration lives there too:
+
+```json title="packages/i18n/package.json"
+{
+  "name": "@yourorg/i18n",
+  "exports": {
+    "./routing": "./src/routing.ts",
+    "./messages/*.json": "./src/messages/*.json",
+    "./types.d.ts": "./src/types.d.ts"
+  }
+}
+```
+
+Each app then loads the declaration through its `tsconfig.json`, `"types": ["@yourorg/i18n/types.d.ts"]`, and imports messages with the `.json` extension (`@yourorg/i18n/messages/${locale}.json`), which the `exports` pattern needs. An app that adds its own messages declares its own `AppConfig` instead, from its own reference file. Routing extras that only one app needs, such as a domain per locale, stay in that app's `i18n/routing.ts`, built on the shared `locales`.
+
+## Message structure
+
+A **message tree** is a directory of `<locale>.json` files, one per locale, with the same keys in each. A project can hold several, in either of two layouts:
+
+```text
+messages/
+├── en.json             ← an app bundle, loaded by i18n/request.ts
+├── fr.json
+├── de.json
+└── invoice/            ← a document's own tree
+    ├── en.json
+    ├── fr.json
+    └── de.json
+```
+
+- **An app bundle** holds every message the app renders. Namespace it by where the message appears, `<App>.<Component>.<key>`, so that two apps reading the same shared bundle never collide, and a component reads one namespace: `useTranslations("Shop.Cart")`, then `t("checkout")`.
+- **A document tree** holds the messages of one thing rendered outside the app's pages, such as a PDF or an email, keyed by its sections (`totals.due`). Its renderer imports it directly, so the app's pages never load it, and types it from its own reference file (`typeof import("./invoice/en.json")`) rather than from `AppConfig`.
+
+Both layouts can live under one directory: the check treats every directory that holds a `<locale>.json` as its own tree.
+
+### Naming
+
+- **Namespaces are PascalCase, after the app and the component** (`Shop.Cart`), and keys are camelCase (`checkout`, `emptyTitle`).
+- **Name a key for what it is, not for its text.** `emptyTitle` survives a copy change; `yourCartIsEmpty` doesn't.
+- **Never put a `.` in a key.** next-intl reads the dot as a namespace separator.
+- **Keep the files sorted by key.** A formatter that sorts JSON keys keeps the locale files in the same order, so a diff between two locales lines up.
+- **One sentence is one message.** Pass the variable parts as ICU arguments (`"Hello {name}"`) and rich-text tags (`"Read the <link>terms</link>"`) rather than concatenating fragments, whose order differs between languages.
+
+## Adding a locale
+
+A locale takes two changes, and is half enabled until both land:
+
+1. Add it to `locales` in `i18n/routing.ts` (or the shared package's routing).
+2. Add `<locale>.json` to **every** message tree, including document trees and any app that keeps its own bundle.
+
+Run `zeno-i18n check` on every tree directory afterwards. The check takes its locales from the files it finds, so it reports each tree that still lacks the new file, and each key the new file lacks.
+
+Any routing extra keyed by locale, such as a domain per locale, needs the new locale too. TypeScript flags it when the extra is a `Record` over the `Locale` type.
+
+## Checking every locale
+
+`zeno-i18n check` compares every locale file of each tree with the reference locale's, and exits non-zero on any difference:
+
+```bash
+zeno-i18n check messages
+```
+
+```text
+✗ 3 message issues (2 trees, de, en, fr)
+
+  messages/fr.json
+    missing  Shop.Cart.checkout
+    extra    Shop.Cart.oldTitle
+
+  messages/invoice/de.json
+    no file  this tree has no file for the locale
+```
+
+It reports:
+
+| Issue | Meaning |
+|---|---|
+| `missing` | The key is in the reference file of the tree, not in this one. It would render as its own key to this locale's users. |
+| `extra` | The key is in this file, not in the reference file. It is usually a message renamed or deleted in the reference locale and left behind. |
+| `no file` | Another tree has this locale, and this tree has no file for it. |
+| `invalid` | The file isn't JSON, or its top level isn't an object. |
+
+A key is the dotted path to a message, as next-intl reads it, so a nested key is reported in full. An array is one message, whatever its length, and an empty object holds none.
+
+| Argument or flag | Default | What it does |
+|---|---|---|
+| `<dir>...` | required | One or more directories to search for trees. Pass every directory that holds message trees, such as each app's `messages/` and a shared package's `src/messages/`, in one call: the locales are those of every tree found, so only one call sees a locale that one directory has and another lacks |
+| `-r`, `--reference` | `en` | The reference locale, the one `AppConfig` is typed from |
+| `-h`, `--help` | n/a | Print the options and exit |
+
+A message file is named for its locale tag, such as `en.json`, `pt-BR.json` or `zh-Hant.json`. Any other JSON file, such as a `package.json` or a `tsconfig.json`, is ignored, so a root can be a whole package. A directory that doesn't exist or holds no `<locale>.json` fails the check, so a mistyped path can't pass. `node_modules` and dot directories are skipped, and symlinks are followed. Roots that overlap, or that name one directory two ways, check each tree once.
+
+### Wiring it into CI
+
+Run the check once, from the repository root, over every message directory, so it sees every locale of every tree:
+
+```json title="package.json"
+{
+  "scripts": {
+    "i18n:check": "zeno-i18n check apps/web/messages packages/i18n/src/messages"
+  }
+}
+```
+
+Install `@zeno-lib/i18n` as a root `devDependency`, then add a step to your CI workflow next to `lint`:
+
+```bash
+pnpm i18n:check
+```
+
+The check reads only JSON and takes well under a second, so it needs no build and no cache. Keep it out of a per-package Turborepo task: a package's default inputs are its own files, so a task that also reads another package's messages would replay a cached pass after a message in that other package changed.
+
+### Checking from a script or a test
+
+`@zeno-lib/i18n/check` exports the same check as a function that returns the result instead of ending the process. It can run as a Vitest test, if you would rather not add a CI step. Keep that test in the package that holds the messages, so its cache key covers them:
+
+```typescript title="messages.test.ts"
+import { checkMessages } from "@zeno-lib/i18n/check"
+import { expect, it } from "vitest"
+
+it("has every message in every locale", () => {
+  const { issues } = checkMessages({ referenceLocale: "en", roots: ["messages"] })
+
+  expect(issues).toEqual([])
+})
+```
+
+Each issue carries its `kind`, its `file` and, for a missing or extra key, its `key`, sorted by file then key, so a failing test lists them all. `ok` is true when there are none, and `trees` and `locales` list what was checked. The function throws when a root isn't a directory, holds no `<locale>.json`, or no tree has the reference locale.
+
+## What the check doesn't catch
+
+- **A message copied untranslated.** A French file holding the English text has every key.
+- **An unused message.** A key no component reads anymore passes as long as every locale has it.
+- **A wrong ICU argument.** `{name}` in one locale and `{firstName}` in another both count as present. Typed arguments, through `createMessagesDeclaration`, catch it in the reference locale only.

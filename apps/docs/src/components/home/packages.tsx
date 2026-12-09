@@ -8,6 +8,7 @@ import {
   FlaskConical,
   Hourglass,
   KeyRound,
+  Languages,
   ListChecks,
   Rocket,
   SlidersHorizontal,
@@ -99,6 +100,15 @@ const PACKAGES: Entry[] = [
     icon: SlidersHorizontal,
     label: "@zeno-lib/url-state",
     title: "URL state",
+  },
+  {
+    description:
+      "next-intl messages typed from one locale, and a CI check that every locale has every message.",
+    domain: "i",
+    href: "/docs/core-framework/building-ui/internationalization",
+    icon: Languages,
+    label: "@zeno-lib/i18n",
+    title: "Internationalization",
   },
   {
     description:

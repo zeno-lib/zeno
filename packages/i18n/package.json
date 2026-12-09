@@ -1,0 +1,42 @@
+{
+  "name": "@zeno-lib/i18n",
+  "version": "0.0.0",
+  "repository": {
+    "url": "https://github.com/zeno-lib/zeno.git",
+    "directory": "packages/i18n"
+  },
+  "type": "module",
+  "exports": {
+    "./check": {
+      "types": "./dist/check.d.mts",
+      "import": "./dist/check.mjs",
+      "default": "./dist/check.mjs"
+    }
+  },
+  "bin": {
+    "zeno-i18n": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "tsdown",
+    "test": "vitest --run",
+    "test:watch": "vitest watch",
+    "types:check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@zeno-lib/test": "workspace:*",
+    "@zeno-lib/typescript": "workspace:^",
+    "tsdown": "^0.23.8",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

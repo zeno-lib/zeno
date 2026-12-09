@@ -25,6 +25,7 @@
     "building-ui/theming",
     "building-ui/url-state",
     "building-ui/animations",
+    "building-ui/internationalization",
     "---Testing---",
     "testing/unit-testing",
     "testing/e2e-testing"
