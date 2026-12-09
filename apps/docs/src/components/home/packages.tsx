@@ -8,6 +8,7 @@ import {
   FlaskConical,
   Hourglass,
   KeyRound,
+  Languages,
   ListChecks,
   Rocket,
 } from "@zeno-lib/ui/icons"
@@ -89,6 +90,15 @@ const PACKAGES: Entry[] = [
     icon: Component,
     label: "zeno-lib/zeno/theme",
     title: "UI",
+  },
+  {
+    description:
+      "next-intl messages typed from one locale, and a CI check that every locale has every message.",
+    domain: "i",
+    href: "/docs/core-framework/building-ui/internationalization",
+    icon: Languages,
+    label: "@zeno-lib/i18n",
+    title: "Internationalization",
   },
   {
     description:

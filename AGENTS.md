@@ -25,6 +25,7 @@ it and the root.** How to use each package is documented for users in the docs a
   - [`e2e/`](packages/e2e/AGENTS.md): `@zeno-lib/e2e`, the Playwright preset, dependency verifier and API sign-in
   - [`test/`](packages/test/AGENTS.md): `@zeno-lib/test`, the Vitest presets and the Supabase RLS test harness
   - [`fallow/`](packages/fallow/AGENTS.md): `@zeno-lib/fallow`, the fallow preset
+  - `i18n/`: `@zeno-lib/i18n`, the `zeno-i18n check` missing-message check, with no node
   - `typescript/`: shared `tsconfig` presets, with no node
 
 **Edit an `AGENTS.md` only for a rule an agent would otherwise get wrong.** That means a trap, an
@@ -53,7 +54,7 @@ npm.**
 - **npm**: `@zeno-lib/supabase`, `@zeno-lib/test`, `@zeno-lib/e2e`, `@zeno-lib/authentication`
   (`confirm` only), `@zeno-lib/forms` (headless factory and `lib/*`; `./create-form` and
   `./form-dialog` are opt-in entries), `@zeno-lib/query` (its error fallback is the registry item),
-  `@zeno-lib/db`, `@zeno-lib/schema`, `@zeno-lib/ai` and `@zeno-lib/sentry`.
+  `@zeno-lib/db`, `@zeno-lib/schema`, `@zeno-lib/ai`, `@zeno-lib/sentry` and `@zeno-lib/i18n`.
 
 **Never commit `dist/`.** Every compiled npm package gitignores it and builds it in `prepack`, which
 `changeset publish` and `pnpm pack` both run. In the workspace, Turbo's `dev`, `test:watch`,
