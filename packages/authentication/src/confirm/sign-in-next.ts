@@ -1,5 +1,5 @@
 /**
- * The cookie that carries where to go once an email link signs the user in.
+ * The cookie that carries where to go once a magic link signs the user in.
  * The sign-in flow sets it beside the marker of `sign-in-request.ts`, in the
  * browser that asked for the link, and `confirm` follows it. It never rides in
  * the link: the template builds the link from `{{ .RedirectTo }}`, which must
@@ -7,3 +7,28 @@
  * runs it through `safeNextPath`.
  */
 export const SIGN_IN_NEXT_COOKIE = "sign_in_next"
+
+/**
+ * The cookie's value: `next`, bound to the email the link went to, so a link
+ * for another account opened in the same browser never follows it.
+ */
+export const encodeSignInNext = (email: string, next: string) =>
+  JSON.stringify([email.trim().toLowerCase(), next])
+
+/** The `next` of `value`, when it was kept for `email`. */
+export const decodeSignInNext = (
+  value: string | undefined,
+  email: string | undefined
+): string | null => {
+  if (!(value && email)) {
+    return null
+  }
+  try {
+    const [owner, next] = JSON.parse(value) as unknown[]
+    return owner === email.toLowerCase() && typeof next === "string"
+      ? next
+      : null
+  } catch {
+    return null
+  }
+}

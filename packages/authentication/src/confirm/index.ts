@@ -6,7 +6,7 @@ import type { NextRequest } from "next/server"
 import { appOrigins } from "./app-origins"
 import { errorPath } from "./error-path"
 import { safeNextPath } from "./safe-next-path"
-import { SIGN_IN_NEXT_COOKIE } from "./sign-in-next"
+import { decodeSignInNext, SIGN_IN_NEXT_COOKIE } from "./sign-in-next"
 
 const defaultNexts: Record<EmailOtpType, string> = {
   email: "/",
@@ -17,6 +17,17 @@ const defaultNexts: Record<EmailOtpType, string> = {
   signup: "/reset-password",
 }
 
+// The `next` kept for `email`, spent so a later link opened here doesn't follow it.
+async function takeSignInNext(email: string | undefined) {
+  const cookieStore = await cookies()
+  const value = cookieStore.get(SIGN_IN_NEXT_COOKIE)?.value
+  if (value === undefined) {
+    return null
+  }
+  cookieStore.delete(SIGN_IN_NEXT_COOKIE)
+  return decodeSignInNext(value, email)
+}
+
 export async function getRoute(request: NextRequest) {
   const { origin, searchParams } = new URL(request.url)
   const token_hash = searchParams.get("token_hash")
@@ -25,7 +36,7 @@ export async function getRoute(request: NextRequest) {
   if (token_hash && type) {
     const supabase = await createClient()
 
-    const { error } = await supabase.auth.verifyOtp({
+    const { data, error } = await supabase.auth.verifyOtp({
       token_hash,
       type,
     })
@@ -36,15 +47,8 @@ export async function getRoute(request: NextRequest) {
     // A magic link goes where the browser that asked for it was headed: the
     // cookie the sign-in flow set, never a parameter of the link. A reset, an
     // invite or a signup confirmation (`email`) keeps its own destination.
-    let requested: string | undefined
-    if (type === "magiclink") {
-      const cookieStore = await cookies()
-      requested = cookieStore.get(SIGN_IN_NEXT_COOKIE)?.value
-      if (requested !== undefined) {
-        // Spent: a later link opened here must not follow it.
-        cookieStore.delete(SIGN_IN_NEXT_COOKIE)
-      }
-    }
+    const requested =
+      type === "magiclink" ? await takeSignInNext(data.user?.email) : null
     // Only a path on this app: a `next` that leaves it would be an open
     // redirect, signed in.
     redirect(

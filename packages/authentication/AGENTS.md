@@ -28,10 +28,9 @@ rationale is in the docstring at the top of `src/verify/index.tsx`.
   magic link, so it must leave the pending link's `next` alone.
 - **An email link's redirect is the app's bare base URL, and `next` never rides in it.** The
   documented templates build `{{ .RedirectTo }}/verify?…`, so any path or query in
-  `emailRedirectTo`/`redirectTo` breaks the link. `next` goes in `SIGN_IN_NEXT_COOKIE`
-  (`src/confirm/sign-in-next.ts`, under `confirm/` because that ships on npm), which `confirm`
-  follows for `magiclink` only (`email` is also Confirm signup's type), and deletes once that link
-  signs in. Never read `next` from the link's query: anyone can edit it.
+  `emailRedirectTo`/`redirectTo` breaks the link. `next` lives in `SIGN_IN_NEXT_COOKIE`, bound to
+  the email, and its format lives only in `src/confirm/sign-in-next.ts`, which the npm `confirm`
+  and the registry flows share. Never read `next` from the link's query: anyone can edit it.
 
 ## Rules
 

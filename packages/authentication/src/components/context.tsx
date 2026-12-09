@@ -113,7 +113,7 @@ interface AuthAction {
     fields: AuthFields,
     effects: AuthEffects
   ) => boolean
-  onSuccess?: (effects: AuthEffects) => void
+  onSuccess?: (effects: AuthEffects, fields: AuthFields) => void
   request: (fields: AuthFields) => Promise<{ error: AuthError | null }>
 }
 
@@ -179,11 +179,11 @@ const getAuthActions = (
       }
       return true
     },
-    onSuccess: ({ navigate }) => {
+    onSuccess: ({ navigate }, { email }) => {
       // `next` stays in this browser: the link itself is built on the bare
       // `redirectTo`, and `confirm` follows the cookie.
       markSignInRequest()
-      rememberSignInNext(getNextPath())
+      rememberSignInNext(email, getNextPath())
       navigate("/email-sent")
     },
     request: ({ email, redirectTo }) =>
@@ -221,7 +221,7 @@ async function runAction(
 ): Promise<void> {
   const { error } = await action.request(fields)
   if (!error) {
-    action.onSuccess?.(effects)
+    action.onSuccess?.(effects, fields)
   } else if (!action.onError?.(error, fields, effects)) {
     toast.error(error.message)
   }
@@ -231,7 +231,9 @@ interface AuthProviderProps {
   /**
    * The app's base URL, such as `https://app.example.com`: where Auth sends
    * the user back, and the email's `{{ .RedirectTo }}`. Defaults to this
-   * page's origin. List it in Auth's Redirect URLs.
+   * page's origin. List it in Auth's Redirect URLs. Keep it on this page's
+   * host: the cookies that mark this browser live there, and a link that lands
+   * elsewhere finds neither.
    */
   appBaseUrl?: string
   children: ReactNode

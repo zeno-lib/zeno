@@ -48,6 +48,8 @@ const { getRoute } = await import("../src/confirm/index")
 
 const { origin } = globalThis.location
 
+const signedIn = (email: string) => ({ data: { user: { email } }, error: null })
+
 const clearCookies = () => {
   for (const cookie of document.cookie.split("; ")) {
     const [name] = cookie.split("=")
@@ -120,7 +122,7 @@ describe("an email link", () => {
     push.mockReset()
     signInWithOtp.mockReset().mockResolvedValue({ error: null })
     resetPasswordForEmail.mockReset().mockResolvedValue({ error: null })
-    verifyOtp.mockReset().mockResolvedValue({ error: null })
+    verifyOtp.mockReset().mockResolvedValue(signedIn("user@example.com"))
   })
 
   it("is built on the requesting app's bare base URL, whatever next the page has", async () => {
@@ -153,9 +155,17 @@ describe("an email link", () => {
     )
   })
 
+  it("follows it only for the account the link was sent to", async () => {
+    await request("sign-in-magic-link", "/sign-in?next=/a")
+    verifyOtp.mockResolvedValueOnce(signedIn("someone-else@example.com"))
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      "/"
+    )
+  })
+
   it("refuses a next that leaves the app", async () => {
     // biome-ignore lint/suspicious/noDocumentCookie: a forged cookie
-    document.cookie = `sign_in_next=${encodeURIComponent("//evil.example")}; Path=/`
+    document.cookie = `sign_in_next=${encodeURIComponent(JSON.stringify(["user@example.com", "//evil.example"]))}; Path=/`
     expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
       "/"
     )
