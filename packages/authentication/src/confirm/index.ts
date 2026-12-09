@@ -21,19 +21,6 @@ export async function getRoute(request: NextRequest) {
   const { origin, searchParams } = new URL(request.url)
   const token_hash = searchParams.get("token_hash")
   const type = searchParams.get("type") as EmailOtpType | null
-  // A sign-in link goes where the browser that asked for it was headed: the
-  // cookie the sign-in flow set, never a parameter of the link. Only a path on
-  // this app: a `next` that leaves it would be an open redirect, signed in.
-  // Only a magic link: a reset, an invite or a signup confirmation (`email`)
-  // keeps its own destination, even when a sign-in request left one behind.
-  const requested =
-    type === "magiclink"
-      ? safeNextPath(
-          request.cookies.get(SIGN_IN_NEXT_COOKIE)?.value,
-          appOrigins(origin)
-        )
-      : null
-  const next = requested ?? (type && defaultNexts[type]) ?? "/"
 
   if (token_hash && type) {
     const supabase = await createClient()
@@ -42,17 +29,26 @@ export async function getRoute(request: NextRequest) {
       token_hash,
       type,
     })
+    // A magic link goes where the browser that asked for it was headed: the
+    // cookie the sign-in flow set, never a parameter of the link. A reset, an
+    // invite or a signup confirmation (`email`) keeps its own destination.
+    const isMagicLink = type === "magiclink"
+    const requested = isMagicLink
+      ? request.cookies.get(SIGN_IN_NEXT_COOKIE)?.value
+      : null
+    if (isMagicLink) {
+      // Used or not, it is spent: a later link opened here must not follow it.
+      ;(await cookies()).delete(SIGN_IN_NEXT_COOKIE)
+    }
     if (error) {
       // redirect the user to an error page with some instructions
       redirect(errorPath(error.message))
-    } else {
-      if (type === "magiclink") {
-        // Spent, followed or refused: a later link opened here must not use it.
-        ;(await cookies()).delete(SIGN_IN_NEXT_COOKIE)
-      }
-      // redirect user to specified redirect URL or root of app
-      redirect(next)
     }
+    // Only a path on this app: a `next` that leaves it would be an open
+    // redirect, signed in.
+    redirect(
+      safeNextPath(requested, appOrigins(origin)) ?? defaultNexts[type] ?? "/"
+    )
   }
 
   // redirect the user to an error page with some instructions

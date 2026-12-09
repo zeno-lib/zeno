@@ -19,14 +19,17 @@ const setCookie = (name: string, value: string, maxAge: number) => {
 
 /**
  * Marks this browser, and keeps `next` (a path on the app) for `confirm` to
- * follow once the link signs the user in. A request without `next` clears the
- * last one's, so it never sends a later link somewhere stale.
+ * follow once a magic link signs the user in. `null` clears the last request's
+ * `next`, so it never sends a later link somewhere stale; leave it out to keep
+ * it, when no new email went out.
  */
-export const rememberSignInRequest = (next: string | null = null) => {
+export const rememberSignInRequest = (next?: string | null) => {
   setCookie(SIGN_IN_REQUEST_COOKIE, "1", MAX_AGE_SECONDS)
-  setCookie(
-    SIGN_IN_NEXT_COOKIE,
-    next ? encodeURIComponent(next) : "",
-    next ? MAX_AGE_SECONDS : 0
-  )
+  if (next !== undefined) {
+    setCookie(
+      SIGN_IN_NEXT_COOKIE,
+      next ? encodeURIComponent(next) : "",
+      next ? MAX_AGE_SECONDS : 0
+    )
+  }
 }
