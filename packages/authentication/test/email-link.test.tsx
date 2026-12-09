@@ -19,13 +19,23 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
 }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), message: vi.fn() } }))
-// The response's cookies, applied to this browser's jar as Next would.
+// The request's cookies are this browser's jar, decoded as Next does, and the
+// response's apply to it.
 vi.mock("next/headers", () => ({
   cookies: () =>
     Promise.resolve({
       delete: (name: string) => {
         // biome-ignore lint/suspicious/noDocumentCookie: jsdom's cookie jar
         document.cookie = `${name}=; Max-Age=0; Path=/`
+      },
+      get: (name: string) => {
+        const value = document.cookie
+          .split("; ")
+          .find((cookie) => cookie.startsWith(`${name}=`))
+          ?.slice(name.length + 1)
+        return value === undefined
+          ? undefined
+          : { name, value: decodeURIComponent(value) }
       },
     }),
 }))
@@ -72,6 +82,7 @@ const request = async (
   page: string,
   appBaseUrl?: string
 ) => {
+  cleanup()
   push.mockClear()
   globalThis.history.replaceState(null, "", page)
   render(
@@ -156,21 +167,26 @@ describe("an email link", () => {
     ).toBe("/")
   })
 
-  it("keeps other links on their own destination, and a reset request clears a sign-in's next", async () => {
+  it("keeps other links on their own destination, and only a new magic link replaces the pending next", async () => {
     await request("sign-in-magic-link", "/sign-in?next=/a")
     expect(await confirm(`${origin}/confirm?token_hash=h&type=recovery`)).toBe(
       "/reset-password"
     )
     // `email` is also the Confirm signup template's type.
     expect(await confirm(`${origin}/confirm?token_hash=h&type=email`)).toBe("/")
-    // Neither spent it: the magic link still follows it.
+    // A reset request sends no magic link, so the pending one keeps its next.
+    await request("recover-password", "/recover-password")
+    // A failed link doesn't spend it either.
+    verifyOtp.mockResolvedValueOnce({ error: { message: "expired" } })
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      "/error?error=expired"
+    )
     expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
       "/a"
     )
-    cleanup()
+    // A new magic link from a page without next goes to the default.
     await request("sign-in-magic-link", "/sign-in?next=/a")
-    cleanup()
-    await request("recover-password", "/recover-password")
+    await request("sign-in-magic-link", "/sign-in")
     expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
       "/"
     )

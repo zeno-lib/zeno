@@ -13,7 +13,7 @@ import {
 } from "react"
 import { toast } from "sonner"
 import { safeNextPath } from "../confirm/safe-next-path"
-import { rememberSignInRequest } from "./sign-in-request"
+import { markSignInRequest, rememberSignInNext } from "./sign-in-request"
 
 // Helper function to safely get origin
 const getBaseUrl = () => {
@@ -134,13 +134,12 @@ const getAuthActions = (
       if (error.code !== OVER_EMAIL_LIMIT) {
         return false
       }
-      // No new email: the pending one keeps its `next`.
-      rememberSignInRequest()
+      markSignInRequest()
       toast.message("Please check your email for a password reset link.")
       return true
     },
     onSuccess: () => {
-      rememberSignInRequest(null)
+      markSignInRequest()
       toast.message("Please check your email for a password reset link.")
     },
     request: ({ email, redirectTo }) =>
@@ -159,14 +158,14 @@ const getAuthActions = (
     // an account, so the flow goes on as if the link were sent, unless the
     // app's `onMagicLinkRefused` asks to stay on the form. The per-address
     // email limit only an account can reach gets the same answer: a link was
-    // sent moments ago, so it heads for this attempt's `next`, if it has one.
+    // sent moments ago, and it keeps the `next` it was sent with.
     onError: (
       error,
       { email },
       { navigate, onMagicLinkRefused, setRefusedEmail }
     ) => {
       if (error.code === OVER_EMAIL_LIMIT) {
-        rememberSignInRequest(getNextPath() ?? undefined)
+        markSignInRequest()
         navigate("/email-sent")
         return true
       }
@@ -183,7 +182,8 @@ const getAuthActions = (
     onSuccess: ({ navigate }) => {
       // `next` stays in this browser: the link itself is built on the bare
       // `redirectTo`, and `confirm` follows the cookie.
-      rememberSignInRequest(getNextPath())
+      markSignInRequest()
+      rememberSignInNext(getNextPath())
       navigate("/email-sent")
     },
     request: ({ email, redirectTo }) =>

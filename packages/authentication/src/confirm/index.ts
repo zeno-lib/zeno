@@ -29,20 +29,19 @@ export async function getRoute(request: NextRequest) {
       token_hash,
       type,
     })
-    // A magic link goes where the browser that asked for it was headed: the
-    // cookie the sign-in flow set, never a parameter of the link. A reset, an
-    // invite or a signup confirmation (`email`) keeps its own destination.
-    const isMagicLink = type === "magiclink"
-    const requested = isMagicLink
-      ? request.cookies.get(SIGN_IN_NEXT_COOKIE)?.value
-      : null
-    if (isMagicLink) {
-      // Used or not, it is spent: a later link opened here must not follow it.
-      ;(await cookies()).delete(SIGN_IN_NEXT_COOKIE)
-    }
     if (error) {
       // redirect the user to an error page with some instructions
       redirect(errorPath(error.message))
+    }
+    // A magic link goes where the browser that asked for it was headed: the
+    // cookie the sign-in flow set, never a parameter of the link. A reset, an
+    // invite or a signup confirmation (`email`) keeps its own destination.
+    let requested: string | undefined
+    if (type === "magiclink") {
+      const cookieStore = await cookies()
+      requested = cookieStore.get(SIGN_IN_NEXT_COOKIE)?.value
+      // Spent: a later link opened here must not follow it.
+      cookieStore.delete(SIGN_IN_NEXT_COOKIE)
     }
     // Only a path on this app: a `next` that leaves it would be an open
     // redirect, signed in.

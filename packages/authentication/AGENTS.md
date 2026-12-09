@@ -23,14 +23,14 @@ rationale is in the docstring at the top of `src/verify/index.tsx`.
   code the user typed, which is the point of the code fallback.
 - **The code fallback hinges on the marker cookie.** `verify/index.tsx` stays a server component so
   it can read `SIGN_IN_REQUEST_COOKIE`, and every flow that sends a sign-in or reset email calls
-  `rememberSignInRequest()` on success. Without the mark the user's own click gets the code form.
-  Its argument is the pending `next`: a path or `null` (clear it) once an email went out, and
-  nothing when none did, so a rate-limited retry never strips the sent link's `next`.
+  `markSignInRequest()` on success. Without the mark the user's own click gets the code form.
+  Only a sent magic link calls `rememberSignInNext()`: a reset or a rate-limited retry sends no
+  magic link, so it must leave the pending link's `next` alone.
 - **An email link's redirect is the app's bare base URL, and `next` never rides in it.** The
   documented templates build `{{ .RedirectTo }}/verify?…`, so any path or query in
   `emailRedirectTo`/`redirectTo` breaks the link. `next` goes in `SIGN_IN_NEXT_COOKIE`
   (`src/confirm/sign-in-next.ts`, under `confirm/` because that ships on npm), which `confirm`
-  follows for `magiclink` only, and deletes once that link is used (`email` is also Confirm signup's type). Never read
+  follows for `magiclink` only, and deletes once that link signs in (`email` is also Confirm signup's type). Never read
   `next` from the link's query: anyone can edit it.
 
 ## Rules
