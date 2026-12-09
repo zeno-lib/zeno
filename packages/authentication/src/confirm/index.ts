@@ -1,5 +1,6 @@
 import type { EmailOtpType } from "@supabase/supabase-js"
 import { createClient } from "@zeno-lib/supabase/next-server"
+import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 import type { NextRequest } from "next/server"
 import { appOrigins } from "./app-origins"
@@ -47,6 +48,8 @@ export async function getRoute(request: NextRequest) {
       // redirect the user to an error page with some instructions
       redirect(errorPath(error.message))
     } else {
+      // Spent: a later link opened here must not follow it.
+      ;(await cookies()).delete(SIGN_IN_NEXT_COOKIE)
       // redirect user to specified redirect URL or root of app
       redirect(next)
     }

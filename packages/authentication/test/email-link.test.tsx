@@ -19,6 +19,16 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push }),
 }))
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), message: vi.fn() } }))
+// The response's cookies, applied to this browser's jar as Next would.
+vi.mock("next/headers", () => ({
+  cookies: () =>
+    Promise.resolve({
+      delete: (name: string) => {
+        // biome-ignore lint/suspicious/noDocumentCookie: jsdom's cookie jar
+        document.cookie = `${name}=; Max-Age=0; Path=/`
+      },
+    }),
+}))
 vi.mock("@zeno-lib/supabase/next-server", () => ({
   createClient: () => Promise.resolve({ auth: { verifyOtp } }),
 }))
@@ -124,6 +134,10 @@ describe("an email link", () => {
     )
     expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
       next
+    )
+    // Spent: a later link opened here doesn't follow it.
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      "/"
     )
   })
 

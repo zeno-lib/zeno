@@ -264,8 +264,10 @@ export const AuthProvider = ({
     [router]
   )
   const actions = useMemo(() => getAuthActions(supabase), [supabase])
-  // Without a trailing slash, since the templates append `/verify`.
-  const redirectTo = (appBaseUrl || getBaseUrl()).replace(TRAILING_SLASHES, "")
+  const baseUrl = appBaseUrl || getBaseUrl()
+  // The email links' base: without a trailing slash, since the templates
+  // append `/verify`. OAuth resolves its callback against `baseUrl` as given.
+  const redirectTo = baseUrl.replace(TRAILING_SLASHES, "")
 
   const handleSubmit = useCallback(
     (view: AuthView) => async (event: React.FormEvent<HTMLFormElement>) => {
@@ -296,7 +298,7 @@ export const AuthProvider = ({
   const isLoading = loading || isNavigating
   const value = useMemo(
     () => ({
-      baseUrl: redirectTo,
+      baseUrl,
       code,
       email,
       handleSubmit,
@@ -309,12 +311,12 @@ export const AuthProvider = ({
       supabase,
     }),
     [
+      baseUrl,
       code,
       email,
       handleSubmit,
       isLoading,
       password,
-      redirectTo,
       refusedEmail,
       supabase,
     ]
