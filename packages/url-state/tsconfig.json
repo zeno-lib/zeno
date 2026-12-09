@@ -1,0 +1,6 @@
+{
+  "extends": "@zeno-lib/typescript/react.json",
+  "compilerOptions": {
+    "types": ["node"]
+  }
+}

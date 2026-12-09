@@ -1,0 +1,48 @@
+{
+  "name": "@zeno-lib/url-state",
+  "version": "0.0.0",
+  "repository": {
+    "url": "https://github.com/zeno-lib/zeno.git",
+    "directory": "packages/url-state"
+  },
+  "type": "module",
+  "exports": {
+    "./stored-query-states": {
+      "types": "./dist/stored-query-states.d.mts",
+      "import": "./dist/stored-query-states.mjs",
+      "default": "./dist/stored-query-states.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch --no-clean",
+    "prepack": "tsdown",
+    "test": "vitest --run",
+    "test:watch": "vitest watch",
+    "types:check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@zeno-lib/test": "workspace:^",
+    "@zeno-lib/typescript": "workspace:^",
+    "next": "^16.4.6",
+    "nuqs": "^2.10.3",
+    "react": "^19.3.1",
+    "tsdown": "^0.23.8",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  },
+  "peerDependencies": {
+    "next": ">=16",
+    "nuqs": ">=2.10",
+    "react": ">=19"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

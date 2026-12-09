@@ -10,6 +10,7 @@ import {
   KeyRound,
   ListChecks,
   Rocket,
+  SlidersHorizontal,
 } from "@zeno-lib/ui/icons"
 import Link from "next/link"
 import type { ComponentType, SVGProps } from "react"
@@ -89,6 +90,15 @@ const PACKAGES: Entry[] = [
     icon: Component,
     label: "zeno-lib/zeno/theme",
     title: "UI",
+  },
+  {
+    description:
+      "Filters and table views kept in the URL with nuqs, and remembered for the next visit.",
+    domain: "i",
+    href: "/docs/core-framework/building-ui/url-state",
+    icon: SlidersHorizontal,
+    label: "@zeno-lib/url-state",
+    title: "URL state",
   },
   {
     description:
