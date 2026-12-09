@@ -178,15 +178,16 @@ the app the user asked from, and the link lands back on it.
 - **Where the user was headed doesn't ride in the link.** When the sign-in page has a `next`, the
   flow keeps it in a cookie of the browser that asked, beside the mark that tells `/verify` this is
   the user's own click, and `confirm` follows it once the link signs the user in, only when it is a
-  path on the app, then deletes it. `confirm` ignores a `next` in any template's link. A link opened in another browser, through the code, signs in and goes to `/`. A
-  code from a reset email goes to `/reset-password`.
+  path on the app, then deletes it. `confirm` ignores a `next` in any template's link. A link
+  opened in another browser, through the code, signs in and goes to `/`. A code from a reset email
+  goes to `/reset-password`.
 
 ### Several apps on one Supabase project
 
-Each app mounts the same routes (`/verify`, `/confirm`, …) and leaves `appBaseUrl` unset, so each
-sends its own origin. Set `appBaseUrl` only to a URL on the sign-in page's own host, such as a base
-path (`https://example.com/app`): the flows mark the requesting browser with cookies on the page's
-host, and a link that lands on another host finds neither the mark nor `next`. Then list every app:
+Each app mounts the same routes (`/verify`, `/confirm`, …) at its root and leaves `appBaseUrl`
+unset, so each sends its own origin. If you set `appBaseUrl`, make it the sign-in page's own origin:
+the flows mark the requesting browser with cookies on the page's host, and a link that lands on
+another host finds neither the mark nor `next`. Then list every app:
 
 ```txt title="Authentication › URL Configuration › Redirect URLs"
 https://admin.example.com
@@ -195,8 +196,9 @@ https://admin.example.com/auth/callback**
 https://app.example.com/auth/callback**
 ```
 
-The Site URL stays whichever app should get a link that has no redirect, such as an invite sent
-from the dashboard.
+The Site URL stays whichever app should get a link that has no redirect, such as an invite or a
+magic link sent from the dashboard: `{{ .RedirectTo }}` is then the Site URL, so give it no trailing
+slash or path.
 
 ## The error page
 

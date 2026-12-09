@@ -155,11 +155,19 @@ describe("an email link", () => {
     ).toBe("/")
   })
 
-  it("keeps a reset link on the reset page, and a reset request clears a sign-in's next", async () => {
+  it("keeps other links on their own destination, and a reset request clears a sign-in's next", async () => {
     await request("sign-in-magic-link", "/sign-in?next=/a")
     expect(await confirm(`${origin}/confirm?token_hash=h&type=recovery`)).toBe(
       "/reset-password"
     )
+    // `email` is also the Confirm signup template's type.
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=email`)).toBe("/")
+    // Neither spent it: the magic link still follows it.
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      "/a"
+    )
+    cleanup()
+    await request("sign-in-magic-link", "/sign-in?next=/a")
     cleanup()
     await request("recover-password", "/recover-password")
     expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(

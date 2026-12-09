@@ -17,10 +17,6 @@ const defaultNexts: Record<EmailOtpType, string> = {
   signup: "/reset-password",
 }
 
-// The links that sign the user in. A reset or an invite link keeps its own
-// destination, even when a sign-in request left a `next` behind.
-const SIGN_IN_TYPES = new Set<EmailOtpType>(["email", "magiclink"])
-
 export async function getRoute(request: NextRequest) {
   const { origin, searchParams } = new URL(request.url)
   const token_hash = searchParams.get("token_hash")
@@ -28,8 +24,10 @@ export async function getRoute(request: NextRequest) {
   // A sign-in link goes where the browser that asked for it was headed: the
   // cookie the sign-in flow set, never a parameter of the link. Only a path on
   // this app: a `next` that leaves it would be an open redirect, signed in.
+  // Only a magic link: a reset, an invite or a signup confirmation (`email`)
+  // keeps its own destination, even when a sign-in request left one behind.
   const requested =
-    type && SIGN_IN_TYPES.has(type)
+    type === "magiclink"
       ? safeNextPath(
           request.cookies.get(SIGN_IN_NEXT_COOKIE)?.value,
           appOrigins(origin)
@@ -48,8 +46,10 @@ export async function getRoute(request: NextRequest) {
       // redirect the user to an error page with some instructions
       redirect(errorPath(error.message))
     } else {
-      // Spent: a later link opened here must not follow it.
-      ;(await cookies()).delete(SIGN_IN_NEXT_COOKIE)
+      if (requested) {
+        // Spent: a later link opened here must not follow it.
+        ;(await cookies()).delete(SIGN_IN_NEXT_COOKIE)
+      }
       // redirect user to specified redirect URL or root of app
       redirect(next)
     }

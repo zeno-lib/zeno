@@ -157,13 +157,14 @@ const getAuthActions = (
     // an account, so the flow goes on as if the link were sent, unless the
     // app's `onMagicLinkRefused` asks to stay on the form. The per-address
     // email limit only an account can reach gets the same answer: a link was
-    // sent moments ago.
+    // sent moments ago, so it now heads for this attempt's `next`.
     onError: (
       error,
       { email },
       { navigate, onMagicLinkRefused, setRefusedEmail }
     ) => {
       if (error.code === OVER_EMAIL_LIMIT) {
+        rememberSignInRequest(getNextPath())
         navigate("/email-sent")
         return true
       }

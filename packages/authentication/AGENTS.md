@@ -28,7 +28,8 @@ rationale is in the docstring at the top of `src/verify/index.tsx`.
   documented templates build `{{ .RedirectTo }}/verify?…`, so any path or query in
   `emailRedirectTo`/`redirectTo` breaks the link. `next` goes in `SIGN_IN_NEXT_COOKIE`
   (`src/confirm/sign-in-next.ts`, under `confirm/` because that ships on npm), which `confirm`
-  follows for sign-in types only, then deletes. Never read `next` from the link's query: anyone can edit it.
+  follows, then deletes, for `magiclink` only (`email` is also Confirm signup's type). Never read
+  `next` from the link's query: anyone can edit it.
 
 ## Rules
 

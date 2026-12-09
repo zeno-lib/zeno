@@ -16,5 +16,5 @@ Migration:
    <a href="{{ .RedirectTo }}/verify?token_hash={{ .TokenHash }}&type=recovery&fallback=code">
    ```
 
-2. Add each app's base URL to Auth's Redirect URLs exactly (`https://app.example.com`): `https://app.example.com/**` doesn't match it. Only the Site URL's host passes unlisted; any other unlisted redirect becomes the request's `Referer` (a link ending in `//verify`) or the Site URL. Set `appBaseUrl` only to a URL on the sign-in page's own host (such as a base path), since the sign-in cookies live there; leave it unset otherwise.
+2. Add each app's base URL to Auth's Redirect URLs exactly (`https://app.example.com`): `https://app.example.com/**` doesn't match it. Only the Site URL's host passes unlisted; any other unlisted redirect becomes the request's `Referer` (a link ending in `//verify`) or the Site URL. Leave `appBaseUrl` unset, or make it the sign-in page's own origin, since the sign-in cookies live on that host. Give the Site URL no trailing slash or path: a link sent without a redirect (from the dashboard) builds on it.
 3. Reinstall the registry flows that changed: `pnpm dlx shadcn@latest add zeno-lib/zeno/sign-in zeno-lib/zeno/verify` (and every flow that uses `components/context` or `components/sign-in-request`).
