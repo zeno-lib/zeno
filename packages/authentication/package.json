@@ -5,15 +5,26 @@
     "url": "https://github.com/zeno-lib/zeno.git",
     "directory": "packages/authentication"
   },
+  "type": "module",
   "exports": {
-    "./callback/*": "./src/callback/*.ts",
-    "./confirm/*": "./src/confirm/*.ts"
+    "./callback/index": {
+      "types": "./dist/callback/index.d.mts",
+      "import": "./dist/callback/index.mjs",
+      "default": "./dist/callback/index.mjs"
+    },
+    "./confirm/index": {
+      "types": "./dist/confirm/index.d.mts",
+      "import": "./dist/confirm/index.mjs",
+      "default": "./dist/confirm/index.mjs"
+    }
   },
   "files": [
-    "src/callback",
-    "src/confirm"
+    "dist"
   ],
   "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch --no-clean",
+    "prepack": "tsdown",
     "test": "vitest --run",
     "types:check": "tsc --noEmit"
   },
@@ -27,7 +38,10 @@
     "@zeno-lib/test": "workspace:*",
     "@zeno-lib/typescript": "workspace:^",
     "@zeno-lib/ui": "workspace:^",
+    "next": "^16.4.6",
     "sonner": "^2.0.8",
+    "tsdown": "^0.23.8",
+    "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2",
     "zod": "^4.6.7"

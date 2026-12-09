@@ -3,8 +3,8 @@
 Supabase auth flows, plus the consent and connected-apps screens of Supabase Auth's OAuth server.
 The UI flows ship through the shadcn registry (`shadcn add zeno-lib/zeno/sign-in`, …) and drop into
 `@/components/auth/*`; only the server-side handlers are on npm (`confirm` for email links,
-`callback` for OAuth providers), so `exports` and `files` cover `src/confirm` and `src/callback`
-alone, and `callback` may import only from those two folders. The user guide is in
+`callback` for OAuth providers). tsdown builds those two entries to `dist/`, and `callback` may
+import only from `src/confirm` and `src/callback`. The user guide is in
 [`user-management/authentication`](../../apps/docs/content/docs/core-framework/user-management/authentication.mdx).
 
 ## The email-prefetch guard
@@ -55,6 +55,9 @@ rationale is in the docstring at the top of `src/verify/index.tsx`.
 
 ## Traps
 
+- **Never point an npm entry in `exports` back at `src/`.** The docs app still resolves it, but an
+  installed copy fails the consumer's Next build with "Unknown module type". `test/packed.test.ts`
+  imports the packed tarball from `node_modules` to catch it.
 - **`confirm/index.ts` and `callback/index.ts` call `redirect()`, which throws.** Never wrap it in a `try/catch` that
   swallows the signal.
 - **`defaultNexts` routes `signup` to `/reset-password` on purpose**, because Supabase's signup
