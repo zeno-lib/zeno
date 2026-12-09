@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -129,6 +135,77 @@ describe("checkMessages", () => {
       [join(root, "de.json"), "invalid-file"],
       [join(root, "fr.json"), "missing-key"],
       [join(root, "it.json"), "invalid-file"],
+    ])
+  })
+
+  it("ignores a JSON file whose name isn't a locale tag, and accepts a region subtag", () => {
+    write({
+      "en.json": { title: "Hi" },
+      "package.json": { name: "messages" },
+      "pt-BR.json": { title: "Olá" },
+      "tools/tsconfig.json": {},
+    })
+
+    const result = check()
+
+    expect(result.locales).toEqual(["en", "pt-BR"])
+    expect(result.trees).toEqual([root])
+    expect(result.ok).toBe(true)
+  })
+
+  it("checks a tree once when roots overlap or name it two ways", () => {
+    write({
+      "en.json": { title: "Hi" },
+      "fr.json": {},
+      "invoice/en.json": { total: "Total" },
+      "invoice/fr.json": { total: "Total" },
+    })
+
+    const result = checkMessages({
+      referenceLocale: "en",
+      roots: [join(root, "invoice"), root, `${root}/./`],
+    })
+
+    expect(result.trees).toEqual([root, join(root, "invoice")])
+    expect(result.issues).toHaveLength(1)
+  })
+
+  it("reads a file saved with a byte order mark", () => {
+    write({
+      "en.json": { title: "Hi" },
+      "fr.json": `\uFEFF${JSON.stringify({ title: "Salut" })}`,
+    })
+
+    expect(check().ok).toBe(true)
+  })
+
+  it("follows a symlinked locale file and a symlinked tree", () => {
+    write({
+      "en.json": { title: "Hi" },
+      "fr.json": { title: "Salut" },
+      "shared/invoice/en.json": { total: "Total" },
+      "shared/invoice/fr.json": {},
+    })
+    mkdirSync(join(root, "app"))
+    symlinkSync(join(root, "en.json"), join(root, "app", "en.json"))
+    symlinkSync(join(root, "shared", "invoice"), join(root, "app", "invoice"))
+
+    const result = checkMessages({
+      referenceLocale: "en",
+      roots: [join(root, "app")],
+    })
+
+    expect(result.trees).toEqual([
+      join(root, "app"),
+      join(root, "app", "invoice"),
+    ])
+    expect(result.issues).toEqual([
+      { file: join(root, "app", "fr.json"), kind: "missing-file" },
+      {
+        file: join(root, "app", "invoice", "fr.json"),
+        key: "total",
+        kind: "missing-key",
+      },
     ])
   })
 

@@ -171,43 +171,35 @@ A key is the dotted path to a message, as next-intl reads it, so a nested key is
 
 | Argument or flag | Default | What it does |
 |---|---|---|
-| `<dir>...` | required | One or more directories to search for trees. Pass each directory that holds message trees, such as an app's `messages/` and a shared package's `src/messages/`, in one call so they share one set of locales |
+| `<dir>...` | required | One or more directories to search for trees. Pass every directory that holds message trees, such as each app's `messages/` and a shared package's `src/messages/`, in one call: the locales are those of every tree found, so only one call sees a locale that one directory has and another lacks |
 | `-r`, `--reference` | `en` | The reference locale, the one `AppConfig` is typed from |
 | `-h`, `--help` | n/a | Print the options and exit |
 
-A directory that doesn't exist or holds no `<locale>.json` fails the check, so a mistyped path can't pass. `node_modules` and dot directories are skipped.
+A message file is named for its locale tag, such as `en.json`, `pt-BR.json` or `zh-Hant.json`. Any other JSON file, such as a `package.json` or a `tsconfig.json`, is ignored, so a root can be a whole package. A directory that doesn't exist or holds no `<locale>.json` fails the check, so a mistyped path can't pass. `node_modules` and dot directories are skipped, and symlinks are followed. Roots that overlap, or that name one directory two ways, check each tree once.
 
 ### Wiring it into CI
 
-Add a script to each package that holds messages:
+Run the check once, from the repository root, over every message directory, so it sees every locale of every tree:
 
 ```json title="package.json"
 {
   "scripts": {
-    "i18n:check": "zeno-i18n check messages"
+    "i18n:check": "zeno-i18n check apps/web/messages packages/i18n/src/messages"
   }
 }
 ```
 
-With Turborepo, declare the task so it runs and caches like the others, and run it in your CI pipeline next to `lint`:
-
-```json title="turbo.json"
-{
-  "tasks": {
-    "i18n:check": {}
-  }
-}
-```
+Install `@zeno-lib/i18n` as a root `devDependency`, then add a step to your CI workflow next to `lint`:
 
 ```bash
-pnpm turbo run i18n:check
+pnpm i18n:check
 ```
 
-The check reads only JSON, so it needs no build and no `dependsOn`, and Turborepo's default inputs rerun it on any message change.
+The check reads only JSON and takes well under a second, so it needs no build and no cache. Keep it out of a per-package Turborepo task: a package's default inputs are its own files, so a task that also reads another package's messages would replay a cached pass after a message in that other package changed.
 
 ### Checking from a script or a test
 
-`@zeno-lib/i18n/check` exports the same check as a function that returns the result instead of ending the process. It can run as a Vitest test, if you would rather not add a CI step:
+`@zeno-lib/i18n/check` exports the same check as a function that returns the result instead of ending the process. It can run as a Vitest test, if you would rather not add a CI step. Keep that test in the package that holds the messages, so its cache key covers them:
 
 ```typescript title="messages.test.ts"
 import { checkMessages } from "@zeno-lib/i18n/check"

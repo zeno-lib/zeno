@@ -8,8 +8,9 @@ const DEFAULT_REFERENCE = "en"
 const USAGE = `Usage: zeno-i18n check [options] <dir>...
 
 Compare every locale of each message tree under <dir> with the reference
-locale. A tree is any directory holding <locale>.json files, so one <dir>
-covers a flat bundle and nested trees alike. Exits 1 on any missing or extra
+locale. A tree is any directory holding <locale>.json files (en.json,
+pt-BR.json), so one <dir> covers a flat bundle and nested trees alike, and
+other JSON files such as package.json are ignored. Exits 1 on any missing or extra
 key, missing locale file or invalid JSON.
 
 Options:
@@ -38,6 +39,9 @@ function detail(issue: MessageIssue): string {
   }
 }
 
+const plural = (count: number, noun: string) =>
+  `${count} ${noun}${count === 1 ? "" : "s"}`
+
 /** Run the `zeno-i18n check` subcommand. `argv` is the args after the command. */
 export function runCheck(argv: string[]): void {
   const { positionals, values } = parseArgs({
@@ -61,7 +65,7 @@ export function runCheck(argv: string[]): void {
     referenceLocale: values.reference ?? DEFAULT_REFERENCE,
     roots: positionals,
   })
-  const summary = `${result.trees.length} trees, ${result.locales.join(", ")}`
+  const summary = `${plural(result.trees.length, "tree")}, ${result.locales.join(", ")}`
 
   if (result.ok) {
     const check = styleText("green", "✓")
@@ -79,7 +83,8 @@ export function runCheck(argv: string[]): void {
     styleText("dim", text, { stream: process.stderr })
 
   console.error(
-    red(`✗ ${result.issues.length} message issues`) + dim(` (${summary})`)
+    red(`✗ ${plural(result.issues.length, "message issue")}`) +
+      dim(` (${summary})`)
   )
   let previous = ""
   for (const issue of result.issues) {
@@ -90,11 +95,14 @@ export function runCheck(argv: string[]): void {
     }
     console.error(`    ${red(LABELS[issue.kind])}  ${detail(issue)}`)
   }
-  console.error("")
-  console.error(
-    dim(
-      `Add each missing message to its file, and remove each extra one or add it to the ${values.reference} file too.`
+  if (result.issues.some((issue) => issue.kind.endsWith("-key"))) {
+    console.error("")
+    console.error(
+      dim(
+        `Add each missing message to its file, and remove each extra one or add it to the ${values.reference} file too.`
+      )
     )
-  )
-  process.exit(1)
+  }
+  // Not `process.exit(1)`, which can cut off a long list still buffered for a piped stderr.
+  process.exitCode = 1
 }
