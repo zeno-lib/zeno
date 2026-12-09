@@ -1,0 +1,155 @@
+import type { SupabaseClient } from "@supabase/supabase-js"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@zeno-lib/test/testing-library"
+import { NextRequest } from "next/server"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const push = vi.fn()
+const verifyOtp = vi.fn()
+
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw new Error(`redirect:${url}`)
+  },
+  useRouter: () => ({ push }),
+}))
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), message: vi.fn() } }))
+vi.mock("@zeno-lib/supabase/next-server", () => ({
+  createClient: () => Promise.resolve({ auth: { verifyOtp } }),
+}))
+
+const { AuthProvider, useAuthForm } = await import("../src/components/context")
+const { getRoute } = await import("../src/confirm/index")
+
+const { origin } = globalThis.location
+
+const clearCookies = () => {
+  for (const cookie of document.cookie.split("; ")) {
+    const [name] = cookie.split("=")
+    // biome-ignore lint/suspicious/noDocumentCookie: jsdom's cookie jar
+    document.cookie = `${name}=; Max-Age=0; Path=/`
+  }
+}
+
+const Form = ({
+  view,
+}: {
+  view: "sign-in-magic-link" | "recover-password"
+}) => {
+  const { handleSubmit, setEmail } = useAuthForm()
+  return (
+    <form onSubmit={handleSubmit(view)}>
+      <input aria-label="email" onChange={(e) => setEmail(e.target.value)} />
+      <button type="submit">Send</button>
+    </form>
+  )
+}
+
+const signInWithOtp = vi.fn()
+const resetPasswordForEmail = vi.fn()
+const supabase = {
+  auth: { resetPasswordForEmail, signInWithOtp },
+} as unknown as SupabaseClient
+
+/** Requests a link from `page` and returns the redirect Auth was given. */
+const request = async (
+  view: "sign-in-magic-link" | "recover-password",
+  page: string,
+  appBaseUrl?: string
+) => {
+  globalThis.history.replaceState(null, "", page)
+  render(
+    <AuthProvider appBaseUrl={appBaseUrl} supabase={supabase}>
+      <Form view={view} />
+    </AuthProvider>
+  )
+  fireEvent.change(screen.getByLabelText("email"), {
+    target: { value: "user@example.com" },
+  })
+  fireEvent.click(screen.getByText("Send"))
+  if (view === "sign-in-magic-link") {
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/email-sent"))
+    return signInWithOtp.mock.lastCall?.[0].options.emailRedirectTo
+  }
+  await waitFor(() => expect(resetPasswordForEmail).toHaveBeenCalled())
+  return resetPasswordForEmail.mock.lastCall?.[1].redirectTo
+}
+
+/** Where `confirm` sends this browser for `link`, with its cookies. */
+const confirm = (link: string) =>
+  getRoute(
+    new NextRequest(link, { headers: { cookie: document.cookie } })
+  ).then(
+    () => null,
+    (error: Error) => error.message.replace("redirect:", "")
+  )
+
+describe("an email link", () => {
+  afterEach(() => {
+    cleanup()
+    clearCookies()
+  })
+  beforeEach(() => {
+    push.mockReset()
+    signInWithOtp.mockReset().mockResolvedValue({ error: null })
+    resetPasswordForEmail.mockReset().mockResolvedValue({ error: null })
+    verifyOtp.mockReset().mockResolvedValue({ error: null })
+  })
+
+  it("is built on the requesting app's bare base URL, whatever next the page has", async () => {
+    expect(
+      await request("sign-in-magic-link", "/sign-in?next=/oauth/consent")
+    ).toBe(origin)
+    cleanup()
+    expect(
+      await request(
+        "recover-password",
+        "/recover-password",
+        "https://admin.example.com/"
+      )
+    ).toBe("https://admin.example.com")
+  })
+
+  it("follows the sign-in page's next once it signs in, in the browser that asked", async () => {
+    // `;` and `&` would cut a raw cookie value short.
+    const next = "/a;b?c=1&d=2"
+    await request(
+      "sign-in-magic-link",
+      `/sign-in?next=${encodeURIComponent(next)}`
+    )
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      next
+    )
+  })
+
+  it("refuses a next that leaves the app", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: a forged cookie
+    document.cookie = `sign_in_next=${encodeURIComponent("//evil.example")}; Path=/`
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      "/"
+    )
+    // A `next` in the link itself is never followed: anyone can edit a link.
+    expect(
+      await confirm(
+        `${origin}/confirm?token_hash=h&type=magiclink&next=/elsewhere`
+      )
+    ).toBe("/")
+  })
+
+  it("keeps a reset link on the reset page, and a reset request clears a sign-in's next", async () => {
+    await request("sign-in-magic-link", "/sign-in?next=/a")
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=recovery`)).toBe(
+      "/reset-password"
+    )
+    cleanup()
+    await request("recover-password", "/recover-password")
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      "/"
+    )
+  })
+})

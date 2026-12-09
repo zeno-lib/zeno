@@ -144,25 +144,62 @@ export default function Page() {
 }
 ```
 
-Point the Magic Link and Reset Password email templates at `/verify` with `&fallback=code`, and
-show the code with `{{ .Token }}`:
+## The email templates
+
+Point the Magic Link and Reset Password email templates at `/verify` on `{{ .RedirectTo }}`, with
+`&fallback=code`, and show the code with `{{ .Token }}`:
 
 ```html title="Magic Link template"
-<a href="{{ .SiteURL }}/verify?token_hash={{ .TokenHash }}&type=magiclink&fallback=code&next={{ .RedirectTo }}">
+<a href="{{ .RedirectTo }}/verify?token_hash={{ .TokenHash }}&type=magiclink&fallback=code">
   Sign in
 </a>
 <p>Or enter this code: {{ .Token }}</p>
 ```
 
 ```html title="Reset Password template"
-<a href="{{ .SiteURL }}/verify?token_hash={{ .TokenHash }}&type=recovery&fallback=code">
+<a href="{{ .RedirectTo }}/verify?token_hash={{ .TokenHash }}&type=recovery&fallback=code">
   Reset your password
 </a>
 <p>Or enter this code: {{ .Token }}</p>
 ```
 
-A code from a magic link signs the user in and goes to `next`; a code from a reset email goes to
-`/reset-password`.
+The flows always pass Auth the app's bare base URL as the link's redirect: `AuthProvider`'s
+`appBaseUrl`, or the page's origin, with no trailing slash. So `{{ .RedirectTo }}` is the origin of
+the app the user asked from, and the link lands back on it.
+
+- **Add each app's base URL to the project's Redirect URLs, exactly**, such as
+  `https://app.example.com`. A pattern like `https://app.example.com/**` doesn't match the bare
+  origin. Auth swaps a redirect that isn't listed for the request's `Referer` or the Site URL, and
+  the link then lands on the wrong app, or on a path that ends in `//verify`.
+- **Never use `{{ .SiteURL }}` in these templates when one Supabase project serves several apps.**
+  The Site URL is one value per project, so every link would land on (and sign the user in to)
+  that one app. `{{ .RedirectTo }}` works for one app and for several.
+- **Where the user was headed doesn't ride in the link.** When the sign-in page has a `next`, the
+  flow keeps it in a cookie of the browser that asked, beside the mark that tells `/verify` this is
+  the user's own click, and `confirm` follows it once the link signs the user in, only when it is a
+  path on the app. A link opened in another browser, through the code, signs in and goes to `/`. A
+  code from a reset email goes to `/reset-password`.
+
+### Several apps on one Supabase project
+
+Each app mounts the same routes (`/verify`, `/confirm`, …) and passes its own base URL, and the
+project lists every one of them:
+
+```tsx title="each app's app/(auth)/layout.tsx"
+<AuthProvider appBaseUrl={process.env.NEXT_PUBLIC_SITE_URL} supabase={createClient()}>
+  {children}
+</AuthProvider>
+```
+
+```txt title="Authentication › URL Configuration › Redirect URLs"
+https://admin.example.com
+https://app.example.com
+https://admin.example.com/auth/callback**
+https://app.example.com/auth/callback**
+```
+
+The Site URL stays whichever app should get a link that has no redirect, such as an invite sent
+from the dashboard.
 
 ## The error page
 
@@ -192,9 +229,9 @@ The flows navigate to hard-coded paths, so mount these routes (or wire your own 
 - The middleware (`@zeno-lib/supabase/next-middleware`) redirects unauthenticated users to
   `/sign-in`, so list `/auth/callback` in its `publicPaths` with the other auth routes.
 - Sign-in returns to the page's `next` query parameter when it is a path on your app, and to `/`
-  otherwise: password sign-in pushes to it, a magic link carries it as its redirect, which `confirm`
-  follows, and an OAuth sign-in carries it through `callback`. Any other `next` (another origin,
-  `//host`) is ignored.
+  otherwise: password sign-in pushes to it, a magic link keeps it in a cookie of the browser that
+  asked, which `confirm` follows, and an OAuth sign-in carries it through `callback`. Any other
+  `next` (another origin, `//host`) is ignored, and `confirm` ignores a `next` in the link itself.
 
 <Callout type="warn">
   **Don't auto-redirect from the verify screen.** The manual button click is a security measure.

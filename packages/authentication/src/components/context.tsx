@@ -88,7 +88,8 @@ interface AuthFields {
   code: string
   email: string
   password: string
-  // The app's own origin, where the email links back to.
+  // The app's base URL, with no trailing slash: the email's `{{ .RedirectTo }}`,
+  // which the template follows with `/verify?…`.
   redirectTo: string
 }
 
@@ -115,6 +116,8 @@ interface AuthAction {
   onSuccess?: (effects: AuthEffects) => void
   request: (fields: AuthFields) => Promise<{ error: AuthError | null }>
 }
+
+const TRAILING_SLASHES = /\/+$/u
 
 // Too many emails to one address, which only an address with an account reaches.
 const OVER_EMAIL_LIMIT = "over_email_send_rate_limit"
@@ -175,22 +178,16 @@ const getAuthActions = (
       return true
     },
     onSuccess: ({ navigate }) => {
-      rememberSignInRequest()
+      // `next` stays in this browser: the link itself is built on the bare
+      // `redirectTo`, and `confirm` follows the cookie.
+      rememberSignInRequest(getNextPath())
       navigate("/email-sent")
     },
-    request: ({ email, redirectTo }) => {
-      // The email's `{{ .RedirectTo }}`, which the template passes on as `next`.
-      const next = getNextPath()
-      return supabase.auth.signInWithOtp({
+    request: ({ email, redirectTo }) =>
+      supabase.auth.signInWithOtp({
         email,
-        options: {
-          emailRedirectTo: next
-            ? new URL(next, redirectTo).toString()
-            : redirectTo,
-          shouldCreateUser: false,
-        },
-      })
-    },
+        options: { emailRedirectTo: redirectTo, shouldCreateUser: false },
+      }),
   },
   "sign-in-password": {
     onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
@@ -199,9 +196,10 @@ const getAuthActions = (
   },
   // The code from a magic link email, typed on `/verify` in a browser that did
   // not ask for the link. No `token_hash` is involved, so nothing secret lands
-  // in the browser history.
+  // in the browser history. The `next` the request kept stays in the browser
+  // that asked, so this one goes to `/`.
   verify: {
-    onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
+    onSuccess: ({ navigate }) => navigate("/"),
     request: ({ code, email }) =>
       supabase.auth.verifyOtp({ email, token: code, type: "email" }),
   },
@@ -227,6 +225,11 @@ async function runAction(
 }
 
 interface AuthProviderProps {
+  /**
+   * The app's base URL, such as `https://app.example.com`: where Auth sends
+   * the user back, and the email's `{{ .RedirectTo }}`. Defaults to this
+   * page's origin. List it in Auth's Redirect URLs.
+   */
   appBaseUrl?: string
   children: ReactNode
   /**
@@ -261,7 +264,8 @@ export const AuthProvider = ({
     [router]
   )
   const actions = useMemo(() => getAuthActions(supabase), [supabase])
-  const redirectTo = appBaseUrl || getBaseUrl()
+  // Without a trailing slash, since the templates append `/verify`.
+  const redirectTo = (appBaseUrl || getBaseUrl()).replace(TRAILING_SLASHES, "")
 
   const handleSubmit = useCallback(
     (view: AuthView) => async (event: React.FormEvent<HTMLFormElement>) => {

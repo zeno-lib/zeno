@@ -24,6 +24,11 @@ rationale is in the docstring at the top of `src/verify/index.tsx`.
 - **The code fallback hinges on the marker cookie.** `verify/index.tsx` stays a server component so
   it can read `SIGN_IN_REQUEST_COOKIE`, and every flow that sends a sign-in or reset email calls
   `rememberSignInRequest()` on success. Without the mark the user's own click gets the code form.
+- **An email link's redirect is the app's bare base URL, and `next` never rides in it.** The
+  documented templates build `{{ .RedirectTo }}/verify?…`, so any path or query in
+  `emailRedirectTo`/`redirectTo` breaks the link. `next` goes in `SIGN_IN_NEXT_COOKIE`
+  (`src/confirm/sign-in-next.ts`, under `confirm/` because that ships on npm), which `confirm`
+  follows for sign-in types only. Never read `next` from the link's query again: anyone can edit it.
 
 ## Rules
 
