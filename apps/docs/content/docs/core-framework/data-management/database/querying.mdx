@@ -536,6 +536,8 @@ export const renamePostMutation = defineMutation({
     `defineQuery<Input, ParsedInput, Page<Row>, OutputSchema, PageOptions>({ … })`.
 - `outputSchema`, on a query, says
   [what it answers an agent](#what-a-query-answers).
+- `defaultFields`, on a query, lets each caller pick the fields it answers. See
+  [Queries whose caller picks the fields](#queries-whose-caller-picks-the-fields).
 - The positional forms keep working, and carry no definition.
 
 The definition sits on its own key because a function's `name` is read-only.
@@ -553,6 +555,12 @@ and an MCP endpoint.
 `outputSchema` says what a query answers an agent. `toAiSdkTools` and
 `createMcpRoute` send it with the tool and check every answer against it. Your
 screens still get what `run` returns.
+
+A query with [`defaultFields`](#queries-whose-caller-picks-the-fields) is the
+exception: it answers only the fields asked for, on screens too. A field that
+is a plain `z.object()` or `z.array()`, at any level, reaches a screen as `run`
+returned it, with any key its schema doesn't list. A tool gets only the keys the
+schema lists.
 
 ```typescript title="app/posts/queries.ts"
 export const getPostQuery = defineQuery({
@@ -601,6 +609,108 @@ compiles, and then every call fails.
 - JSON Schema can't describe `z.date()`, `z.bigint()`, `z.map()`, `z.set()` or a
   `.transform()`. With any of these, the tools throw when they are built.
 - A mutation takes no `outputSchema`.
+
+### Queries whose caller picks the fields
+
+One query often serves several callers that each need something else: a list
+shows a property's address, its edit form needs the debts, and an agent asks
+for whatever the question needs. Declare every field the query can answer in
+its `outputSchema`, and add `defaultFields`, the fields it answers when the
+caller doesn't say. Each caller then names the ones it wants in `fields`, which
+the query adds to its `schema`:
+
+```typescript title="app/properties/queries.ts"
+import { list, record } from "@zeno-lib/db/next"
+import { z } from "zod"
+import { defineQuery } from "{project}-db/server-db"
+
+export const getPropertyQuery = defineQuery({
+  name: "get_property",
+  description: "Read one property by its id. Returns null when the caller can't see it.",
+  schema: z.object({ id: z.number().int() }),
+  outputSchema: z
+    .object({
+      id: z.number(),
+      address: z.string(),
+      createdAt: z.iso.datetime(),
+      debts: list({ id: z.number(), lender: z.string(), amount: z.number() }),
+      // `null` when the property has no investor.
+      investor: record({ id: z.number(), name: z.string() }),
+    })
+    .nullable(),
+  defaultFields: ["address"],
+  // Loads the whole property. Zeno removes what the caller didn't ask for.
+  run: async (db, { id }) => {
+    const property = await db.query.properties.findFirst({
+      where: { id },
+      with: { debts: { orderBy: { id: "asc" } }, investor: true },
+    })
+    if (!property) return null
+
+    return { ...property, address: `${property.street}, ${property.city}` }
+  },
+})
+```
+
+```typescript
+await getPropertyQuery({ id: 7 })
+// { id: 7, address: "Bahnhofstrasse 1, Zürich" }
+
+await getPropertyQuery({ id: 7, fields: ["debts.lender", "investor"] })
+// {
+//   id: 7,
+//   debts: [{ id: 1, lender: "UBS" }, { id: 2, lender: "ZKB" }],
+//   investor: { id: 9, name: "Ada" },
+// }
+```
+
+TypeScript types the second call with `debts` and `investor` only, and refuses a
+field the query doesn't have.
+
+| `fields` | The query answers |
+| --- | --- |
+| Left out, or `null` as a model sends it | Its `defaultFields` |
+| `["debts"]` | Every field of each debt |
+| `["debts.lender"]` | Each debt's lender |
+| `"all"` | Every field |
+
+Every `id` comes back too, so the object, each list and each record needs one.
+On a `paged` query, `outputSchema` describes one item, and `fields` picks from
+each.
+
+#### Lists
+
+| Caller | Gets for `debts` |
+| --- | --- |
+| Your own code | Every row, as an array |
+| An agent | The first 50 rows, as `{ items, total, hasMore }` |
+
+`list(shape, { limit: 200 })` gives an agent more. Make a list that never stops
+growing, such as a log, a `paged` query of its own instead.
+
+#### What `run` returns
+
+`run` returns every field the caller asked for. When it leaves one out, the call
+throws and names it, so a field that may have no value is `.nullable()`, never
+`.optional()`.
+
+A field that is slow to compute can wait until a caller asks for it:
+
+```typescript
+run: async (db, { id, fields }) => {
+  const property = await selectProperty(db, id)
+  if (!property || !fields.has("estimatedValue")) return property
+
+  return { ...property, estimatedValue: await estimateValue(property) }
+},
+```
+
+#### What an agent sees
+
+- The tool's description gains each list's limit, and its `fields` argument
+  lists every field and names the defaults.
+- The tool's `outputSchema` is yours with every field but `id` optional, since
+  a caller may not ask for it.
 
 ### Callers with a bearer token
 
