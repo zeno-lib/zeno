@@ -3,9 +3,17 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { useRouter } from "next/navigation"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
-import { createContext, useCallback, useContext, useState } from "react"
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  useTransition,
+} from "react"
 import { toast } from "sonner"
 import { safeNextPath } from "../confirm/safe-next-path"
+import { rememberSignInRequest } from "./sign-in-request"
 
 // Helper function to safely get origin
 const getBaseUrl = () => {
@@ -25,7 +33,7 @@ const getBaseUrl = () => {
  * when it is a path on this app (the OAuth consent page sends a signed-out user
  * to `/sign-in?next=…`).
  */
-const getNextPath = () =>
+export const getNextPath = () =>
   typeof globalThis.location === "undefined"
     ? null
     : safeNextPath(
@@ -41,100 +49,278 @@ export type AuthView =
   | "sign-out"
   | "sign-up"
   | "verify"
+  | "verify-recovery"
 
 interface AuthState {
+  /** Where Auth sends the user back to: `appBaseUrl`, or this page's origin. */
+  baseUrl: string
+  code: string
   email: string
   handleSubmit: (
     view: AuthView
   ) => (event: React.FormEvent<HTMLFormElement>) => Promise<void>
   loading: boolean
   password: string
+  /**
+   * The last email a magic link was refused for, because no account has it.
+   * Set only when `onMagicLinkRefused` asked to stay on the form.
+   */
+  refusedEmail: string | null
+  setCode: Dispatch<SetStateAction<string>>
   setEmail: Dispatch<SetStateAction<string>>
   setPassword: Dispatch<SetStateAction<string>>
+  /** The provider's client, for the flows that call Auth themselves. */
+  supabase: SupabaseClient
 }
 
-const defaultHandleSubmit = () => Promise.resolve()
-const defaultAuthState: AuthState = {
-  email: "",
-  handleSubmit: () => defaultHandleSubmit,
-  loading: false,
-  password: "",
-  setEmail: () => "",
-  setPassword: () => "",
+const AuthFormContext = createContext<AuthState | null>(null)
+
+/** The auth form state. Every flow renders under `AuthProvider`. */
+export const useAuthForm = () => {
+  const state = useContext(AuthFormContext)
+  if (!state) {
+    throw new Error("The auth flows render under AuthProvider")
+  }
+  return state
 }
 
-const AuthFormContext = createContext<AuthState>(defaultAuthState)
-export const useAuthForm = () => useContext(AuthFormContext)
-
-async function submitRecoverPassword(
-  supabase: SupabaseClient,
-  email: string,
+interface AuthFields {
+  code: string
+  email: string
+  password: string
+  // The app's own origin, where the email links back to.
   redirectTo: string
-): Promise<void> {
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo,
-  })
-  if (error) {
-    toast.error(error.message)
-    return
-  }
-  toast.message("Please check your email for a password reset link.")
 }
 
-async function submitResetPassword(
-  supabase: SupabaseClient,
-  password: string,
-  router: ReturnType<typeof useRouter>
-): Promise<void> {
-  const { error } = await supabase.auth.updateUser({ password })
-  if (error) {
-    toast.error(error.message)
-    return
-  }
-  toast.message("Password updated successfully")
-  router.push("/")
+interface AuthError {
+  code?: string
+  message: string
 }
 
-async function submitSignInPassword(
-  supabase: SupabaseClient,
-  email: string,
-  password: string,
-  router: ReturnType<typeof useRouter>
-): Promise<void> {
-  const { error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  })
-  if (error) {
-    toast.error(error.message)
-    return
-  }
-  const next = getNextPath()
-  if (next) {
-    router.push(next)
-  }
+interface AuthEffects {
+  /** Pushes `href` in a transition: the form stays loading until it settles. */
+  navigate: (href: string) => void
+  onMagicLinkRefused?: (email: string) => boolean | undefined
+  setRefusedEmail: (email: string) => void
 }
 
-async function submitSignInMagicLink(
-  supabase: SupabaseClient,
-  email: string,
-  redirectTo: string,
-  router: ReturnType<typeof useRouter>
-): Promise<void> {
-  // The email's `{{ .RedirectTo }}`, which the template passes on as `next`.
-  const next = getNextPath()
-  const { error } = await supabase.auth.signInWithOtp({
-    email,
-    options: {
-      emailRedirectTo: next ? new URL(next, redirectTo).toString() : redirectTo,
-      shouldCreateUser: false,
+interface AuthAction {
+  // Handles an error the flow explains itself, instead of a toast. Returns
+  // whether it did.
+  onError?: (
+    error: AuthError,
+    fields: AuthFields,
+    effects: AuthEffects
+  ) => boolean
+  onSuccess?: (effects: AuthEffects) => void
+  request: (fields: AuthFields) => Promise<{ error: AuthError | null }>
+}
+
+// Too many emails to one address, which only an address with an account reaches.
+const OVER_EMAIL_LIMIT = "over_email_send_rate_limit"
+
+// What each form view asks Supabase, and what follows. Sign-up submission is
+// not wired here: see the commented-out case at the bottom of this file.
+const getAuthActions = (
+  supabase: SupabaseClient
+): Partial<Record<AuthView, AuthAction>> => ({
+  "recover-password": {
+    // Auth limits the emails sent to one address, and an address without an
+    // account never reaches that limit: answer it like a success.
+    onError: (error) => {
+      if (error.code !== OVER_EMAIL_LIMIT) {
+        return false
+      }
+      toast.message("Please check your email for a password reset link.")
+      return true
     },
-  })
-  if (error) {
+    onSuccess: () => {
+      rememberSignInRequest()
+      toast.message("Please check your email for a password reset link.")
+    },
+    request: ({ email, redirectTo }) =>
+      supabase.auth.resetPasswordForEmail(email, { redirectTo }),
+  },
+  "reset-password": {
+    onSuccess: ({ navigate }) => {
+      toast.message("Password updated successfully")
+      navigate("/")
+    },
+    request: ({ password }) => supabase.auth.updateUser({ password }),
+  },
+  "sign-in-magic-link": {
+    // With `shouldCreateUser: false`, an email no account has fails with
+    // `otp_disabled`. Telling the user so would tell anyone which emails have
+    // an account, so the flow goes on as if the link were sent, unless the
+    // app's `onMagicLinkRefused` asks to stay on the form. The per-address
+    // email limit only an account can reach gets the same answer: a link was
+    // sent moments ago.
+    onError: (
+      error,
+      { email },
+      { navigate, onMagicLinkRefused, setRefusedEmail }
+    ) => {
+      if (error.code === OVER_EMAIL_LIMIT) {
+        navigate("/email-sent")
+        return true
+      }
+      if (error.code !== "otp_disabled") {
+        return false
+      }
+      if (onMagicLinkRefused?.(email) === true) {
+        setRefusedEmail(email)
+      } else {
+        navigate("/email-sent")
+      }
+      return true
+    },
+    onSuccess: ({ navigate }) => {
+      rememberSignInRequest()
+      navigate("/email-sent")
+    },
+    request: ({ email, redirectTo }) => {
+      // The email's `{{ .RedirectTo }}`, which the template passes on as `next`.
+      const next = getNextPath()
+      return supabase.auth.signInWithOtp({
+        email,
+        options: {
+          emailRedirectTo: next
+            ? new URL(next, redirectTo).toString()
+            : redirectTo,
+          shouldCreateUser: false,
+        },
+      })
+    },
+  },
+  "sign-in-password": {
+    onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
+    request: ({ email, password }) =>
+      supabase.auth.signInWithPassword({ email, password }),
+  },
+  // The code from a magic link email, typed on `/verify` in a browser that did
+  // not ask for the link. No `token_hash` is involved, so nothing secret lands
+  // in the browser history.
+  verify: {
+    onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
+    request: ({ code, email }) =>
+      supabase.auth.verifyOtp({ email, token: code, type: "email" }),
+  },
+  // The code from a password reset email: it signs the user in for the reset.
+  "verify-recovery": {
+    onSuccess: ({ navigate }) => navigate("/reset-password"),
+    request: ({ code, email }) =>
+      supabase.auth.verifyOtp({ email, token: code, type: "recovery" }),
+  },
+})
+
+async function runAction(
+  action: AuthAction,
+  fields: AuthFields,
+  effects: AuthEffects
+): Promise<void> {
+  const { error } = await action.request(fields)
+  if (!error) {
+    action.onSuccess?.(effects)
+  } else if (!action.onError?.(error, fields, effects)) {
     toast.error(error.message)
-    return
   }
-  router.push("/email-sent")
+}
+
+interface AuthProviderProps {
+  appBaseUrl?: string
+  children: ReactNode
+  /**
+   * Called when Supabase refuses a magic link because no account has the
+   * email. By default the flow then goes to `/email-sent`, as if the link were
+   * sent, so the form never reveals whether an account exists. Return `true` to
+   * stay on the form instead, and render your own message through `SignIn`'s
+   * `refusedNotice`: that does reveal it, so decide it for your audience.
+   */
+  onMagicLinkRefused?: (email: string) => boolean | undefined
+  supabase: SupabaseClient
+}
+
+export const AuthProvider = ({
+  appBaseUrl,
+  children,
+  onMagicLinkRefused,
+  supabase,
+}: AuthProviderProps) => {
+  const [loading, setLoading] = useState(false)
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [code, setCode] = useState("")
+  const [refusedEmail, setRefusedEmail] = useState<string | null>(null)
+  const router = useRouter()
+  // A redirect after a success keeps the form loading until it settles, so the
+  // form cannot be sent again meanwhile (a used code, a second sign-in), and
+  // is free again even when the navigation lands back on the same page.
+  const [isNavigating, startTransition] = useTransition()
+  const navigate = useCallback(
+    (href: string) => startTransition(() => router.push(href)),
+    [router]
+  )
+  const actions = useMemo(() => getAuthActions(supabase), [supabase])
+  const redirectTo = appBaseUrl || getBaseUrl()
+
+  const handleSubmit = useCallback(
+    (view: AuthView) => async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      const action = actions[view]
+      if (!action) {
+        return
+      }
+      setLoading(true)
+      try {
+        await runAction(
+          action,
+          { code, email, password, redirectTo },
+          { navigate, onMagicLinkRefused, setRefusedEmail }
+        )
+      } catch (error) {
+        if (error instanceof Error) {
+          toast.error(error.message)
+        }
+        throw error
+      } finally {
+        setLoading(false)
+      }
+    },
+    [actions, code, email, navigate, onMagicLinkRefused, password, redirectTo]
+  )
+
+  const isLoading = loading || isNavigating
+  const value = useMemo(
+    () => ({
+      baseUrl: redirectTo,
+      code,
+      email,
+      handleSubmit,
+      loading: isLoading,
+      password,
+      refusedEmail,
+      setCode,
+      setEmail,
+      setPassword,
+      supabase,
+    }),
+    [
+      code,
+      email,
+      handleSubmit,
+      isLoading,
+      password,
+      redirectTo,
+      refusedEmail,
+      supabase,
+    ]
+  )
+
+  return (
+    <AuthFormContext.Provider value={value}>
+      {children}
+    </AuthFormContext.Provider>
+  )
 }
 
 // case "sign-up": {
@@ -154,72 +340,3 @@ async function submitSignInMagicLink(
 //   }
 //   break
 // }
-
-interface AuthProviderProps {
-  appBaseUrl?: string
-  children: ReactNode
-  resetPasswordRedirectPath?: string
-  supabase: SupabaseClient
-  verifyRedirectPath?: string
-}
-
-export const AuthProvider = ({
-  appBaseUrl,
-  children,
-  verifyRedirectPath: _verifyRedirectPath = "/verify",
-  supabase,
-}: AuthProviderProps) => {
-  const [loading, setLoading] = useState(false)
-  const [email, setEmail] = useState("")
-  const [password, setPassword] = useState("")
-  const router = useRouter()
-  const redirectTo = appBaseUrl || getBaseUrl()
-
-  const handleSubmit = useCallback(
-    (view: AuthView) => async (event: React.FormEvent<HTMLFormElement>) => {
-      event.preventDefault()
-      setLoading(true)
-      try {
-        switch (view) {
-          case "recover-password":
-            await submitRecoverPassword(supabase, email, redirectTo)
-            break
-          case "reset-password":
-            await submitResetPassword(supabase, password, router)
-            break
-          case "sign-in-password":
-            await submitSignInPassword(supabase, email, password, router)
-            break
-          case "sign-in-magic-link":
-            await submitSignInMagicLink(supabase, email, redirectTo, router)
-            break
-          default:
-            break
-        }
-      } catch (error) {
-        if (error instanceof Error) {
-          toast.error(error.message)
-        }
-        throw error
-      } finally {
-        setLoading(false)
-      }
-    },
-    [email, password, redirectTo, router, supabase]
-  )
-
-  return (
-    <AuthFormContext.Provider
-      value={{
-        email,
-        handleSubmit,
-        loading,
-        password,
-        setEmail,
-        setPassword,
-      }}
-    >
-      {children}
-    </AuthFormContext.Provider>
-  )
-}

@@ -6,9 +6,11 @@
     "directory": "packages/authentication"
   },
   "exports": {
+    "./callback/*": "./src/callback/*.ts",
     "./confirm/*": "./src/confirm/*.ts"
   },
   "files": [
+    "src/callback",
     "src/confirm"
   ],
   "scripts": {

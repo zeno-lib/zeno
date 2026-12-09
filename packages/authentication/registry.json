@@ -14,6 +14,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/welcome.tsx",
           "target": "@components/auth/components/welcome.tsx",
           "type": "registry:component"
@@ -74,6 +79,11 @@
         {
           "path": "src/components/context.tsx",
           "target": "@components/auth/components/context.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
           "type": "registry:component"
         },
         {
@@ -222,6 +232,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/subtitle.tsx",
           "target": "@components/auth/components/subtitle.tsx",
           "type": "registry:component"
@@ -275,6 +290,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/components/subtitle.tsx",
           "target": "@components/auth/components/subtitle.tsx",
           "type": "registry:component"
@@ -310,7 +330,7 @@
         "@supabase/supabase-js",
         "sonner"
       ],
-      "description": "Magic-link and password sign-in flow.",
+      "description": "Magic-link, password and OAuth provider sign-in flow.",
       "files": [
         {
           "path": "src/components/container.tsx",
@@ -325,6 +345,11 @@
         {
           "path": "src/components/inputs.tsx",
           "target": "@components/auth/components/inputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
           "type": "registry:component"
         },
         {
@@ -351,6 +376,16 @@
           "path": "src/sign-in/index.tsx",
           "target": "@components/auth/sign-in/index.tsx",
           "type": "registry:component"
+        },
+        {
+          "path": "src/sign-in/methods.ts",
+          "target": "@components/auth/sign-in/methods.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/sign-in/oauth-button.tsx",
+          "target": "@components/auth/sign-in/oauth-button.tsx",
+          "type": "registry:component"
         }
       ],
       "name": "sign-in",
@@ -366,7 +401,8 @@
     },
     {
       "dependencies": [
-        "@supabase/supabase-js"
+        "@zeno-lib/supabase",
+        "sonner"
       ],
       "description": "Sign-out control.",
       "files": [
@@ -378,6 +414,7 @@
       ],
       "name": "sign-out",
       "registryDependencies": [
+        "sonner",
         "spinner"
       ],
       "title": "Sign out",
@@ -403,6 +440,11 @@
         {
           "path": "src/components/inputs.tsx",
           "target": "@components/auth/components/inputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
           "type": "registry:component"
         },
         {
@@ -438,13 +480,29 @@
     },
     {
       "dependencies": [
+        "@supabase/supabase-js",
         "sonner"
       ],
-      "description": "OTP / magic-link verification screen.",
+      "description": "Email link verification screen, with a code fallback for mail scanners.",
       "files": [
         {
           "path": "src/components/container.tsx",
           "target": "@components/auth/components/container.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/context.tsx",
+          "target": "@components/auth/components/context.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/inputs.tsx",
+          "target": "@components/auth/components/inputs.tsx",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/components/sign-in-request.ts",
+          "target": "@components/auth/components/sign-in-request.ts",
           "type": "registry:component"
         },
         {
@@ -458,6 +516,16 @@
           "type": "registry:component"
         },
         {
+          "path": "src/confirm/safe-next-path.ts",
+          "target": "@components/auth/confirm/safe-next-path.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/verify/form.tsx",
+          "target": "@components/auth/verify/form.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/verify/index.tsx",
           "target": "@components/auth/verify/index.tsx",
           "type": "registry:component"
@@ -466,6 +534,8 @@
       "name": "verify",
       "registryDependencies": [
         "button",
+        "input",
+        "label",
         "sonner"
       ],
       "title": "Verify",
