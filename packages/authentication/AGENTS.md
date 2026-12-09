@@ -58,6 +58,11 @@ rationale is in the docstring at the top of `src/verify/index.tsx`.
 - **Never point an npm entry in `exports` back at `src/`.** The docs app still resolves it, but an
   installed copy fails the consumer's Next build with "Unknown module type". `test/packed.test.ts`
   imports the packed tarball from `node_modules` to catch it.
+- **Every path the flows `redirect()`, `push()` or `<Link>` to must type-check under Next's
+  `typedRoutes`.** `types:check` runs `next typegen` on `test/typed-routes/`, an app that mounts
+  each of those paths. A flow that targets a new path needs a page there; a path known only at
+  runtime (a checked `next`) is cast to `Route`.
+
 - **`confirm/index.ts` and `callback/index.ts` call `redirect()`, which throws.** Never wrap it in a `try/catch` that
   swallows the signal.
 - **`defaultNexts` routes `signup` to `/reset-password` on purpose**, because Supabase's signup

@@ -1,6 +1,7 @@
 "use client"
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import type { Route } from "next"
 import { useRouter } from "next/navigation"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import {
@@ -257,7 +258,7 @@ export const AuthProvider = ({
   // is free again even when the navigation lands back on the same page.
   const [isNavigating, startTransition] = useTransition()
   const navigate = useCallback(
-    (href: string) => startTransition(() => router.push(href)),
+    (href: string) => startTransition(() => router.push(href as Route)),
     [router]
   )
   const actions = useMemo(() => getAuthActions(supabase), [supabase])
