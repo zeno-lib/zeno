@@ -289,22 +289,35 @@ export const AuthProvider = ({
     [actions, code, email, navigate, onMagicLinkRefused, password, redirectTo]
   )
 
+  const isLoading = loading || isNavigating
+  const value = useMemo(
+    () => ({
+      baseUrl: redirectTo,
+      code,
+      email,
+      handleSubmit,
+      loading: isLoading,
+      password,
+      refusedEmail,
+      setCode,
+      setEmail,
+      setPassword,
+      supabase,
+    }),
+    [
+      code,
+      email,
+      handleSubmit,
+      isLoading,
+      password,
+      redirectTo,
+      refusedEmail,
+      supabase,
+    ]
+  )
+
   return (
-    <AuthFormContext.Provider
-      value={{
-        baseUrl: redirectTo,
-        code,
-        email,
-        handleSubmit,
-        loading: loading || isNavigating,
-        password,
-        refusedEmail,
-        setCode,
-        setEmail,
-        setPassword,
-        supabase,
-      }}
-    >
+    <AuthFormContext.Provider value={value}>
       {children}
     </AuthFormContext.Provider>
   )

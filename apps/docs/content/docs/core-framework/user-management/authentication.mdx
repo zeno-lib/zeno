@@ -33,7 +33,7 @@ pnpm add @zeno-lib/authentication @zeno-lib/supabase
 
 Mount `AuthProvider` once, in the auth route group's layout, and pass it a Supabase client. It
 provides the client, the form state and the per-flow submit handlers through React context, and
-every flow, `SignOut` included, must render under it. `AuthLayout` mounts
+every form flow must render under it. `SignOut` needs no provider, so mount it on any route. `AuthLayout` mounts
 it for you, with a two-column shell and an optional `footer` under the form; use the provider alone
 when your app draws its own shell:
 
