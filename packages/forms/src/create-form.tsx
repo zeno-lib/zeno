@@ -25,6 +25,7 @@ import { SubmitButton } from "./fields/submit-button"
 import { SwitchField } from "./fields/switch-field"
 import { TextAreaField } from "./fields/textarea-field"
 import { YearField } from "./fields/year-field"
+import { YesNoField } from "./fields/yes-no-field"
 
 // Wire the dropped-in field components into the headless factory. Edit the
 // field files under `./fields` freely — they use your own shadcn primitives.
@@ -54,6 +55,7 @@ const { useAppFields, useAppForm, useForm, withFieldGroup, withForm } =
       SwitchField,
       TextAreaField,
       YearField,
+      YesNoField,
     },
     formComponents: {
       FormError,

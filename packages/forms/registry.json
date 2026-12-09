@@ -134,6 +134,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/fields/yes-no-field.tsx",
+          "target": "@components/form/fields/yes-no-field.tsx",
+          "type": "registry:component"
+        },
+        {
           "path": "src/lib/required-indicator.tsx",
           "target": "@components/form/lib/required-indicator.tsx",
           "type": "registry:component"
