@@ -1,6 +1,6 @@
 {
   "name": "@zeno-lib/url-state",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "repository": {
     "url": "https://github.com/zeno-lib/zeno.git",
     "directory": "packages/url-state"
