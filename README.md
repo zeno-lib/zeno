@@ -20,6 +20,7 @@ The repo holds these apps and packages:
 - `@zeno-lib/db`: Drizzle clients, schema helpers, the config preset and RLS
 - `@zeno-lib/schema`: Drizzle table to Zod schema helpers
 - `@zeno-lib/ai`: definitions as AI SDK tools and a Supabase OAuth-protected MCP endpoint
+- `@zeno-lib/url-state`: nuqs query states that local storage remembers, and list parsers
 - `@zeno-lib/sentry`: the Sentry setup a Next.js app shares across its browser, Node.js and edge configs
 - `@zeno-lib/i18n`: a check that every next-intl locale has every message, for CI
 - `@zeno-lib/e2e`: the Playwright preset, dependency verifier and API sign-in

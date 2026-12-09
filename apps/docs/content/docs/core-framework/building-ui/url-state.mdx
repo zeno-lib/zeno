@@ -1,0 +1,175 @@
+---
+title: URL state
+description: Filters and table views kept in the URL, and remembered for the next visit
+icon: SlidersHorizontal
+---
+
+`@zeno-lib/url-state` builds on [nuqs](https://nuqs.dev), which keeps a page's state (its
+filters, sort, hidden columns) in the URL's search params. A link or the back button then shows
+exactly what it holds. What the URL can't do is remember: a user who filters a list, leaves, and
+comes back through the sidebar finds the filters gone. `useStoredQueryStates` adds that memory. It
+keeps the last choice in local storage and puts it back when the user returns to a URL that names
+none of the page's states.
+
+The package also ships two list parsers that read a list safely after its allowed values change.
+It has two entries:
+
+- `@zeno-lib/url-state/parsers`: `defineQueryStates`, the list parsers, `createQueryStatesStorage`
+  and the `QueryStates` type. It is server-safe, so a server component can read the same states.
+- `@zeno-lib/url-state/stored-query-states`: the `useStoredQueryStates` hook, a client module.
+
+## Installation
+
+```npm
+pnpm add @zeno-lib/url-state nuqs
+```
+
+nuqs needs its Next.js adapter once, around the app:
+
+```tsx title="src/app/layout.tsx"
+import { NuqsAdapter } from "nuqs/adapters/next/app"
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <NuqsAdapter>{children}</NuqsAdapter>
+      </body>
+    </html>
+  )
+}
+```
+
+## Defining a page's states
+
+`defineQueryStates(key, fields)` names a page's states. `key` is what local storage keeps them
+under, so it must be unique within the app. Each field is a nuqs parser, or `[urlKey, parser]`
+when the URL should spell it differently from the code. Call it at module scope: the hook reads
+it on its first render only.
+
+Keep the definition in a file without `"use client"`, and import nuqs' parsers from
+`nuqs/server` there: nuqs' root entry is a client module, so a server component importing from it
+gets client references instead of the parsers.
+
+```ts title="src/app/tasks/filters.ts"
+import { defineQueryStates, parseAsLiteralList } from "@zeno-lib/url-state/parsers"
+import { parseAsBoolean, parseAsString } from "nuqs/server"
+
+export const taskFilters = defineQueryStates("tasks", {
+  assignee: parseAsString,
+  mine: parseAsBoolean.withDefault(false),
+  statuses: ["status", parseAsLiteralList(["todo", "doing", "done"], ["todo", "doing"])],
+})
+```
+
+Here `?status=done&mine=true` reads as `{ statuses: ["done"], mine: true, assignee: null }`.
+
+## Keeping the last choice
+
+`useStoredQueryStates(storageKey, queryStates)` returns the same `[values, setValues]` pair as
+nuqs' `useQueryStates`, and keeps every change made through `setValues` under `storageKey`.
+
+```tsx
+"use client"
+
+import { useStoredQueryStates } from "@zeno-lib/url-state/stored-query-states"
+import { taskFilters } from "./filters"
+
+export function TaskFilters() {
+  const [{ statuses, mine }, setFilters] = useStoredQueryStates(taskFilters.key, taskFilters)
+  // ...
+  return <button onClick={() => setFilters({ mine: !mine })}>Only mine</button>
+}
+```
+
+The rules it follows:
+
+- **The URL wins.** A URL that names any of the page's states shows what it holds, even a default
+  spelled out (`?mine=false`), and nothing is restored over it.
+- **A URL with none of them gets the stored ones back**, such as a page reached from a menu link:
+  on its first render after client navigation, and right after hydration on a full page load. The
+  server render always shows the URL's states, so hydration never mismatches.
+- **Defaults are never kept.** Setting every state back to its default, or calling
+  `setValues(null)`, clears what is stored, so an old choice never comes back over a reset.
+- **A stored value that no longer parses drops out**, as it would from the URL. A stored list
+  whose values were all removed from the app falls back to its default.
+- **Storage that is blocked or full keeps nothing.** The URL still holds the choice.
+
+### One user's choices
+
+Local storage belongs to the browser, not to the person signed in. Prefix the key with the user's
+id, so a choice never follows the browser to the next account, and pass `undefined` while no one is
+signed in, which keeps and restores nothing. A small hook of your own does it once for every page:
+
+```ts title="src/lib/use-user-query-states.ts"
+"use client"
+
+import type { QueryStates } from "@zeno-lib/url-state/parsers"
+import { useStoredQueryStates } from "@zeno-lib/url-state/stored-query-states"
+import type { ParserMap } from "nuqs"
+import { useCurrentUser } from "@/lib/current-user"
+
+export const useUserQueryStates = <KeyMap extends ParserMap>(
+  queryStates: QueryStates<KeyMap>
+) => {
+  const { id } = useCurrentUser()
+  return useStoredQueryStates(id ? `${id}:${queryStates.key}` : undefined, queryStates)
+}
+```
+
+## List parsers
+
+nuqs' `parseAsArrayOf` drops the items that don't parse. When none of them do, say because a
+status was renamed since the link was shared, it returns an empty list, which usually means "no
+filter" and shows everything.
+
+- `parseAsListOf(itemParser)` is `parseAsArrayOf` except that a list none of whose values parses
+  reads as absent, so it falls back to its default. A list that lost only some values keeps the
+  others, and an explicitly empty list (`?status=`) stays empty.
+- `parseAsLiteralList(values, defaultValue = [])` is a `parseAsListOf` of string literals, with a
+  default: the usual shape of an enum filter.
+
+```ts
+import { parseAsListOf } from "@zeno-lib/url-state/parsers"
+import { parseAsString } from "nuqs/server"
+
+const hiddenColumns = ["hide", parseAsListOf(parseAsString).withDefault([])] as const
+```
+
+## Server rendering
+
+A server component reads the same states from the page's `searchParams` with nuqs' `createLoader`,
+so it can fetch exactly what the client shows:
+
+```tsx title="src/app/tasks/page.tsx"
+import { createLoader, type SearchParams } from "nuqs/server"
+import { taskFilters } from "./filters"
+import { TaskFilters } from "./task-filters"
+
+const loadTaskFilters = createLoader(taskFilters.parsers, { urlKeys: taskFilters.urlKeys })
+
+export default async function TasksPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>
+}) {
+  const { statuses, mine } = await loadTaskFilters(searchParams)
+  const tasks = await listTasks({ statuses, mine })
+  // ...
+}
+```
+
+The server only sees the URL. When it names none of the states, the server renders the defaults,
+and the hook restores the stored choice after hydration; the page's client part should read its
+values from the hook, not from what the server loaded.
+
+The hook reads `useSearchParams`, so a statically rendered page needs a `Suspense` boundary around
+the component that calls it, or `next build` fails. A dynamically rendered page, such as one that
+awaits `searchParams`, doesn't.
+
+## Reading what is stored
+
+`createQueryStatesStorage(parsers, urlKeys)` is the conversion the hook uses, without React:
+`toStored(values)` returns the search string to keep (empty at the defaults), and
+`fromStored(stored)` returns the values to put back, or `null` when there is nothing worth
+restoring. Use it to read or migrate what a page kept.

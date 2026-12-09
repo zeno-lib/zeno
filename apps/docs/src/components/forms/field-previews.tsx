@@ -440,3 +440,19 @@ export function CheckboxGroupFieldPreview() {
     </FormProvider>
   )
 }
+
+export function YesNoFieldPreview() {
+  const form = useForm({
+    defaultValues: { sameAddress: null as boolean | null },
+  })
+  const { YesNoField } = form
+  return (
+    <FormProvider form={form}>
+      <Form className={wrapperClass}>
+        <FieldGroup>
+          <YesNoField label="Ship to the billing address?" name="sameAddress" />
+        </FieldGroup>
+      </Form>
+    </FormProvider>
+  )
+}

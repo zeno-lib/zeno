@@ -23,6 +23,7 @@
     "building-ui/installation",
     "building-ui/components",
     "building-ui/theming",
+    "building-ui/url-state",
     "building-ui/animations",
     "building-ui/internationalization",
     "---Testing---",
