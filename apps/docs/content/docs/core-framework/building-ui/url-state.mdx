@@ -123,7 +123,7 @@ nuqs' `parseAsArrayOf` drops the items that don't parse. When none of them do, s
 status was renamed since the link was shared, it returns an empty list, which usually means "no
 filter" and shows everything.
 
-- `parseAsListOf(itemParser)` is `parseAsArrayOf` except that a list none of whose values parses
+- `parseAsListOf(itemParser, separator = ",")` is `parseAsArrayOf` except that a list none of whose values parses
   reads as absent, so it falls back to its default. A list that lost only some values keeps the
   others, and an explicitly empty list (`?status=`) stays empty.
 - `parseAsLiteralList(values, defaultValue = [])` is a `parseAsListOf` of string literals, with a
@@ -159,11 +159,31 @@ export default async function TasksPage({
 }
 ```
 
-The server only sees the URL. When it names none of the states, the server renders the defaults,
-and the hook restores the stored choice after hydration; the page's client part should read its
-values from the hook, not from what the server loaded.
+nuqs updates the URL shallowly by default, so the server component doesn't run again when a state
+changes. A state the server reads needs `.withOptions({ shallow: false })` on its parser, in the
+definition, so that both a change through `setValues` and the restore fetch again:
 
-The hook reads `useSearchParams`, so a statically rendered page needs a `Suspense` boundary around
+```ts title="src/app/tasks/filters.ts"
+import { defineQueryStates, parseAsLiteralList } from "@zeno-lib/url-state/parsers"
+import { parseAsBoolean, parseAsString } from "nuqs/server"
+
+export const taskFilters = defineQueryStates("tasks", {
+  assignee: parseAsString.withOptions({ shallow: false }),
+  mine: parseAsBoolean.withDefault(false).withOptions({ shallow: false }),
+  statuses: [
+    "status",
+    parseAsLiteralList(["todo", "doing", "done"], ["todo", "doing"]).withOptions({
+      shallow: false,
+    }),
+  ],
+})
+```
+
+The server only sees the URL. When it names none of the states, the server renders the defaults,
+and the hook restores the stored choice after hydration, which fetches again; until then, the
+page's client part should read its values from the hook, not from what the server loaded.
+
+nuqs' Next.js adapter reads `useSearchParams`, so a statically rendered page needs a `Suspense` boundary around
 the component that calls it, or `next build` fails. A dynamically rendered page, such as one that
 awaits `searchParams`, doesn't.
 
