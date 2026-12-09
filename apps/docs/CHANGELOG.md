@@ -1,5 +1,12 @@
 # @zeno-lib/docs
 
+## 0.0.23
+
+### Patch Changes
+
+- Updated dependencies [ce1a1d5]
+  - @zeno-lib/forms@0.12.1
+
 ## 0.0.22
 
 ### Patch Changes
