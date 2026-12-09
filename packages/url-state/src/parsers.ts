@@ -20,8 +20,11 @@ import {
  * "no filter". A list that lost only some values, say an enum value removed
  * since, keeps the others. An explicitly empty list (`?status=`) stays empty.
  */
-export const parseAsListOf = <Item>(itemParser: SingleParser<Item>) => {
-  const list = parseAsArrayOf(itemParser)
+export const parseAsListOf = <Item>(
+  itemParser: SingleParser<Item>,
+  separator = ","
+) => {
+  const list = parseAsArrayOf(itemParser, separator)
   return createParser({
     eq: list.eq,
     parse: (value) => {

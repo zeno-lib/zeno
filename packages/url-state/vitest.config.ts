@@ -1,1 +1,1 @@
-export { defaultConfig as default } from "@zeno-lib/test/configs"
+export { reactConfig as default } from "@zeno-lib/test/configs"

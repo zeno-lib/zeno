@@ -1,12 +1,13 @@
 "use client"
 
-import { useSearchParams } from "next/navigation"
-import type { ParserMap, SetValues } from "nuqs"
-import { useQueryStates } from "nuqs"
+import type { ParserMap, SetValues, UrlKeys } from "nuqs"
+import { parseAsString, useQueryStates } from "nuqs"
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
@@ -54,11 +55,21 @@ export const useStoredQueryStates = <KeyMap extends ParserMap>(
   { parsers, urlKeys }: Omit<QueryStates<KeyMap>, "key">
 ) => {
   const [storage] = useState(() => createQueryStatesStorage(parsers, urlKeys))
-  const [values, setQueryStates] = useQueryStates(parsers, { urlKeys })
-  const searchParams = useSearchParams()
-  const isInUrl = Object.keys(parsers).some((key) =>
-    searchParams.has(urlKeys[key] ?? key)
+  // Each state's raw query, `null` when the URL lacks it.
+  const [presenceParsers] = useState(() =>
+    Object.fromEntries(Object.keys(parsers).map((key) => [key, parseAsString]))
   )
+  const [values, setQueryStates] = useQueryStates(parsers, { urlKeys })
+  // Read through nuqs, which has the setter's change before the URL does.
+  const [queries] = useQueryStates(presenceParsers, {
+    // The same keys as `parsers`, so the same URL keys.
+    urlKeys: urlKeys as UrlKeys<typeof presenceParsers>,
+  })
+  const isInUrl = Object.values(queries).some((query) => query !== null)
+  // While a setter's update is on its way to the URL, what is stored is that
+  // update, not a choice to restore: restoring it would flush the URL update a
+  // call site debounces, and nuqs shows the URL's states again as it flushes.
+  const [pendingUpdates, setPendingUpdates] = useState(0)
   // `null` on the server and while hydrating, so both render the URL's states.
   const stored = useSyncExternalStore(
     subscribeToNothing,
@@ -66,9 +77,15 @@ export const useStoredQueryStates = <KeyMap extends ParserMap>(
     () => null
   )
   const restored = useMemo(
-    () => (isInUrl ? null : storage.fromStored(stored)),
-    [isInUrl, storage, stored]
+    () => (isInUrl || pendingUpdates > 0 ? null : storage.fromStored(stored)),
+    [isInUrl, pendingUpdates, storage, stored]
   )
+
+  // Read by the setter, so it stays stable.
+  const isInUrlRef = useRef(isInUrl)
+  useLayoutEffect(() => {
+    isInUrlRef.current = isInUrl
+  }, [isInUrl])
 
   useEffect(() => {
     if (!restored) {
@@ -81,21 +98,33 @@ export const useStoredQueryStates = <KeyMap extends ParserMap>(
   }, [restored, setQueryStates])
 
   const setValues = useCallback<SetValues<KeyMap>>(
-    (update, options) =>
-      setQueryStates((previous) => {
-        const patch = typeof update === "function" ? update(previous) : update
+    (update, options) => {
+      const settled = setQueryStates((previous) => {
+        // On a URL with none of the states, build on the kept choice, read
+        // from storage itself: the restore may not have landed, or even been
+        // read on a full load. It goes to the URL along with the change.
+        const restoring =
+          isInUrlRef.current || storageKey === undefined
+            ? null
+            : storage.fromStored(readStorage(storageKey))
+        const current = restoring ?? previous
+        const patch = typeof update === "function" ? update(current) : update
+        // `undefined` keeps a state as it is, and `null` resets them all.
+        const changed = Object.fromEntries(
+          Object.entries(patch ?? {}).filter(([, value]) => value !== undefined)
+        )
+        const next = patch === null ? null : { ...current, ...changed }
         if (storageKey !== undefined) {
-          // `undefined` keeps a state as it is, and `null` resets them all.
-          const changed = Object.fromEntries(
-            Object.entries(patch ?? {}).filter(
-              ([, value]) => value !== undefined
-            )
-          )
-          const next = patch === null ? {} : { ...previous, ...changed }
-          writeStorage(storageKey, storage.toStored(next))
+          writeStorage(storageKey, storage.toStored(next ?? {}))
         }
-        return patch
-      }, options),
+        return restoring ? next : patch
+      }, options)
+      // Counted once the call returns, so a throwing update blocks no restore.
+      setPendingUpdates((count) => count + 1)
+      const done = () => setPendingUpdates((count) => count - 1)
+      settled.then(done, done)
+      return settled
+    },
     [setQueryStates, storage, storageKey]
   )
 

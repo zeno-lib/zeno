@@ -37,3 +37,10 @@ test("shows a stored `false` as No, and stores a boolean, not a string", async (
 
   expect(onSubmit).toHaveBeenCalledWith({ isActive: true })
 })
+
+// A screen reader announces the question, not just "Yes, radio, 1 of 2".
+test("names the radio group by its label", () => {
+  render(<Harness onSubmit={vi.fn()} />)
+
+  expect(screen.getByRole("radiogroup", { name: "Active" })).toBeTruthy()
+})

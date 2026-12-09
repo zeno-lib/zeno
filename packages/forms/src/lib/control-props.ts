@@ -41,7 +41,9 @@ function inputControlProps<TValue>(control: FieldControlProps<TValue>) {
  * and reads its `value` through `new Date(value)`. Taken as is, a
  * `YYYY-MM-DD` field would store the day before east of UTC, and show the
  * day before west of it. This stores the picked day as `valueType` says, as
- * `DatePickerField` does, and gives the input that day's local midnight.
+ * `DatePickerField` does, and gives the input that day's local midnight. It
+ * reads no number: epoch milliseconds could be the day's local or UTC midnight
+ * (as `valueAsNumber` gives), which are different days on one side of UTC.
  *
  * ```tsx
  * <ControlField

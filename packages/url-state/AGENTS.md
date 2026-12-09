@@ -16,7 +16,13 @@ URL state on [nuqs](https://nuqs.dev) that local storage remembers. The user gui
 - **Keep the restore in its own task** (the `setTimeout` in the effect). nuqs drops the URL updates
   queued before the navigation that mounted the page writes its history entry, so a direct
   `setQueryStates` from the effect is lost after client navigation.
+- **Tell whether a state is in the URL through nuqs** (the `parseAsString` hook), never
+  `next/navigation`'s `useSearchParams`. The URL lags the setter's change by nuqs' throttle or a
+  call site's debounce, so the hook would read its own storage write as a choice to restore, and
+  the restore would flush that debounce. For the same reason, the hook doesn't restore while a
+  setter's update is still on its way to the URL (nuqs shows the URL's states again as it flushes).
+  Never make that permanent: a mounted page reached again through a bare link must restore.
 - **Write storage only from the setter**, never from the URL. A link someone opens must not
   overwrite the choice they kept.
-- **Keep `nuqs`, `next` and `react` in tsdown's `deps.neverBundle`.** A bundled nuqs reads a
+- **Keep `nuqs` and `react` in tsdown's `deps.neverBundle`.** A bundled nuqs reads a
   different adapter context from the app's and throws that no adapter is mounted.
