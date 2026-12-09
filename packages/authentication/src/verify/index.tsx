@@ -8,71 +8,47 @@
  * By requiring users to click a button to confirm, we prevent automated prefetching
  * from invalidating the token before the user can use it.
  *
+ * Some scanners also run the page and click the button. So a magic link or a
+ * password reset link carrying `fallback=code` shows the button only in the
+ * browser that asked for it (the marker cookie of `sign-in-request.ts`).
+ * Anywhere else, the page asks for the code from the same email, which a
+ * scanner cannot type.
+ *
  * @see https://supabase.com/docs/guides/auth/auth-email-templates#email-prefetching
  */
-"use client"
+import { cookies } from "next/headers"
+import { SIGN_IN_REQUEST_COOKIE } from "../components/sign-in-request"
+import type { VerifyErrorReporter } from "./form"
+import { VerifyForm } from "./form"
 
-import { useRouter, useSearchParams } from "next/navigation"
-import { useCallback, useState } from "react"
-import { toast } from "sonner"
-import { Button } from "@/components/ui/button"
-import { Container } from "../components/container"
-
-interface VerifyProps {
-  buttonLabel?: string
-  onError?: (error: Error, context?: Record<string, unknown>) => void
-  title?: string
-}
-
-export function Verify({
+/** A server component: render it from a server page, under `AuthProvider`. */
+export async function Verify({
   buttonLabel = "Confirm email",
+  codeSubtitle = "Enter your email and the code from the same email to continue.",
+  codeTitle = "Enter your sign-in code",
   onError,
   title = "Verify your email",
-}: VerifyProps = {}) {
-  const searchParams = useSearchParams()
-  const router = useRouter()
-  const [loading, setLoading] = useState(false)
-
-  const token_hash = searchParams.get("token_hash")
-  const type = searchParams.get("type")
-  const next = searchParams.get("next")
-
-  const handleRedirect = useCallback(() => {
-    setLoading(true)
-    if (token_hash && type) {
-      const params = new URLSearchParams({ token_hash, type })
-      if (next) {
-        params.set("next", next)
-      }
-      router.replace(`/confirm?${params}`)
-    } else {
-      toast.error("Something went wrong", {
-        description: "Please try logging in again.",
-      })
-      onError?.(
-        new Error(
-          "Verify email redirect failed: missing token_hash or type query parameters"
-        ),
-        { next, token_hash, type }
-      )
-      setLoading(false)
-      router.push("/sign-in")
-    }
-  }, [token_hash, type, next, onError, router])
-
-  // Auto-redirect if the page is accessed directly with the token
-  // useEffect(() => {
-  //   handleRedirect()
-  // }, [handleRedirect])
+}: {
+  buttonLabel?: string
+  codeSubtitle?: string
+  codeTitle?: string
+  /**
+   * Called when the link lacks its `token_hash` or `type`. It crosses to the
+   * browser, so pass a Server Function (`"use server"`).
+   */
+  onError?: VerifyErrorReporter
+  title?: string
+} = {}) {
+  const cookieStore = await cookies()
 
   return (
-    <Container
-      subtitle="Click the button below to complete your sign-in process."
+    <VerifyForm
+      buttonLabel={buttonLabel}
+      codeSubtitle={codeSubtitle}
+      codeTitle={codeTitle}
+      isRequestedHere={cookieStore.has(SIGN_IN_REQUEST_COOKIE)}
+      onError={onError}
       title={title}
-    >
-      <Button disabled={loading} onClick={handleRedirect}>
-        {buttonLabel}
-      </Button>
-    </Container>
+    />
   )
 }

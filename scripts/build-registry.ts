@@ -354,7 +354,7 @@ function writeRegistry(pkgDir: string, items: RegistryItem[]): void {
 
 const AUTH_FLOWS: BlockConfig[] = [
   {
-    description: "Magic-link and password sign-in flow.",
+    description: "Magic-link, password and OAuth provider sign-in flow.",
     entry: "sign-in/index.tsx",
     name: "sign-in",
     targetPrefix: "auth",
@@ -375,7 +375,8 @@ const AUTH_FLOWS: BlockConfig[] = [
     title: "Email sent",
   },
   {
-    description: "OTP / magic-link verification screen.",
+    description:
+      "Email link verification screen, with a code fallback for mail scanners.",
     entry: "verify/index.tsx",
     name: "verify",
     targetPrefix: "auth",

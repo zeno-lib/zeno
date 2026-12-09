@@ -2,6 +2,8 @@ import type { EmailOtpType } from "@supabase/supabase-js"
 import { createClient } from "@zeno-lib/supabase/next-server"
 import { redirect } from "next/navigation"
 import type { NextRequest } from "next/server"
+import { appOrigins } from "./app-origins"
+import { errorPath } from "./error-path"
 import { safeNextPath } from "./safe-next-path"
 
 const defaultNexts: Record<EmailOtpType, string> = {
@@ -18,14 +20,9 @@ export async function getRoute(request: NextRequest) {
   const token_hash = searchParams.get("token_hash")
   const type = searchParams.get("type") as EmailOtpType | null
   // Only a path on this app: a `next` that leaves it would make the link an
-  // open redirect, signed in. Behind a proxy, `request.url` names the internal
-  // host, so the public `NEXT_PUBLIC_SITE_URL` counts as this app too.
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
+  // open redirect, signed in.
   const next =
-    safeNextPath(
-      searchParams.get("next"),
-      siteUrl ? [origin, siteUrl] : origin
-    ) ??
+    safeNextPath(searchParams.get("next"), appOrigins(origin)) ??
     (type && defaultNexts[type]) ??
     "/"
 
@@ -38,7 +35,7 @@ export async function getRoute(request: NextRequest) {
     })
     if (error) {
       // redirect the user to an error page with some instructions
-      redirect(`/error?error=${error?.message}`)
+      redirect(errorPath(error.message))
     } else {
       // redirect user to specified redirect URL or root of app
       redirect(next)
@@ -46,5 +43,5 @@ export async function getRoute(request: NextRequest) {
   }
 
   // redirect the user to an error page with some instructions
-  redirect("/error?error=No token hash or type")
+  redirect(errorPath("No token hash or type"))
 }

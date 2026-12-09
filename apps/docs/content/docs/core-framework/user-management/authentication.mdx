@@ -1,14 +1,15 @@
 ---
 title: Authentication
-description: Drop-in Supabase auth flows via the registry, plus the server-side confirm handler
+description: Drop-in Supabase auth flows via the registry, plus the server-side confirm and callback handlers
 icon: Lock
 status: in progress
 ---
 
-Zeno ships the standard Supabase auth flows: magic-link and password sign-in, sign-up, email
-verification, password recovery and reset, and sign-out. The **UI flows** are shadcn-style
-components you install from the registry and own; the **server-side OTP confirm handler** is
-headless and ships on npm as `@zeno-lib/authentication`.
+Zeno ships the standard Supabase auth flows: magic-link, password and OAuth provider sign-in,
+sign-up, email verification, password recovery and reset, and sign-out. The **UI flows** are
+shadcn-style components you install from the registry and own; the **server-side handlers** (the
+email link `confirm` and the OAuth `callback`) are headless and ship on npm as
+`@zeno-lib/authentication`.
 
 ## Install
 
@@ -21,7 +22,8 @@ pnpm dlx shadcn@latest add zeno-lib/zeno/sign-in zeno-lib/zeno/auth-layout
 
 Other flows: `sign-up`, `email-sent`, `verify`, `error`, `recover-password`, `reset-password`,
 `sign-out`. For Supabase Auth's OAuth server, `oauth-consent`, `connected-apps` and `oauth-clients`
-are covered in [MCP server](/docs/core-framework/ai/mcp-server). Then install the server handler and the Supabase client:
+are covered in [MCP server](/docs/core-framework/ai/mcp-server). Then install the server handlers and
+the Supabase client:
 
 ```npm
 pnpm add @zeno-lib/authentication @zeno-lib/supabase
@@ -30,7 +32,9 @@ pnpm add @zeno-lib/authentication @zeno-lib/supabase
 ## Wire the provider
 
 Mount `AuthProvider` once, in the auth route group's layout, and pass it a Supabase client. It
-provides the form state and the per-flow submit handlers through React context:
+provides the form state and the per-flow submit handlers through React context. `AuthLayout` mounts
+it for you, with a two-column shell and an optional `footer` under the form; use the provider alone
+when your app draws its own shell:
 
 ```tsx title="app/(auth)/layout.tsx"
 "use client"
@@ -59,13 +63,118 @@ export default function Page() {
   `pnpm dlx shadcn@latest add sonner`) in your root layout.
 </Callout>
 
-## The confirm route (server)
+## Sign-in methods
 
-The confirm handler verifies magic links and OTPs **on the server**, never in a client component.
-Mount it from the npm package at `/confirm`:
+`SignIn` takes the ways to sign in as `methods`, in order. It defaults to a magic link, then a
+password. OAuth providers render as buttons above the email form, and the user can switch between
+the magic link and the password when both are listed:
+
+```tsx title="app/(auth)/sign-in/page.tsx"
+<SignIn
+  methods={[
+    { method: "google", queryParams: { hd: "example.com", prompt: "select_account" } },
+    { method: "magic-link", submitLabel: "Email me a link" },
+    { method: "password" },
+  ]}
+  title="Welcome back"
+/>
+```
+
+- **An email method** is `magic-link` or `password`, each with an optional `submitLabel`.
+- **An OAuth method** is any Supabase `Provider` (`google`, `github`, `azure`, …) with optional
+  `label`, `icon`, `scopes` and `queryParams`. Google's `hd` only pre-selects a Workspace domain in
+  its account picker; enforce the domain in a `before_user_created` Auth hook.
+
+The magic link never creates an account (`shouldCreateUser: false`). When no account has the email,
+the flow still goes to `/email-sent`, as if the link were sent, so the form never tells anyone which
+emails have an account. An app whose users can't sign up anyway may prefer to say so: return `true`
+from `AuthProvider`'s `onMagicLinkRefused` to stay on the form, and render a message through
+`SignIn`'s `refusedNotice`. That does reveal whether an account exists, so decide it for your
+audience:
+
+```tsx
+<AuthProvider onMagicLinkRefused={() => true} supabase={supabase}>
+  …
+</AuthProvider>
+
+<SignIn refusedNotice={(email) => <p>No account uses {email}. Check the spelling.</p>} />
+```
+
+## The server routes
+
+The `confirm` handler verifies an email link's `token_hash` **on the server**, never in a client
+component. The `callback` handler exchanges an OAuth provider's PKCE code for a session. Mount both
+from the npm package:
 
 ```ts title="app/confirm/route.ts"
 export { getRoute as GET } from "@zeno-lib/authentication/confirm/index"
+```
+
+```ts title="app/auth/callback/route.ts"
+export { getRoute as GET } from "@zeno-lib/authentication/callback/index"
+```
+
+For OAuth, add `https://app.example.com/auth/callback**` to your project's Redirect URLs. A provider
+error or an Auth hook's refusal goes to `/error`, with the message as its `error` parameter.
+
+## The verify page and the code fallback
+
+Some mail scanners open every link in an email, and some also run the page and click its button.
+The verify page guards against both. Its button stands between the link and the token check, so a
+scanner that only opens the link uses nothing up. For a scanner that clicks, a link carrying
+`&fallback=code` shows the button only in the browser that asked for it (sign-in and recovery leave
+a cookie there). Anywhere else, the page asks for the email and the 6-digit code from the same
+email, which a scanner cannot type.
+
+`Verify` is a server component, because it reads that cookie: render it from a server page, under
+`AuthProvider`. To report a link that lacks its parameters, pass a Server Function as `onError`:
+
+```tsx title="app/(auth)/verify/page.tsx"
+import { Verify } from "@/components/auth/verify"
+
+async function reportVerifyError(message: string, context: Record<string, string | null>) {
+  "use server"
+  console.error(message, context)
+}
+
+export default function Page() {
+  return <Verify buttonLabel="Sign me in" onError={reportVerifyError} />
+}
+```
+
+Point the Magic Link and Reset Password email templates at `/verify` with `&fallback=code`, and
+show the code with `{{ .Token }}`:
+
+```html title="Magic Link template"
+<a href="{{ .SiteURL }}/verify?token_hash={{ .TokenHash }}&type=magiclink&fallback=code&next={{ .RedirectTo }}">
+  Sign in
+</a>
+<p>Or enter this code: {{ .Token }}</p>
+```
+
+```html title="Reset Password template"
+<a href="{{ .SiteURL }}/verify?token_hash={{ .TokenHash }}&type=recovery&fallback=code">
+  Reset your password
+</a>
+<p>Or enter this code: {{ .Token }}</p>
+```
+
+A code from a magic link signs the user in and goes to `next`; a code from a reset email goes to
+`/reset-password`.
+
+## The error page
+
+`ErrorContainer` renders `/error`. Pass it the `error` query parameter, and an `onError` to report
+unexpected errors (an expired link is the user's to fix, so it is not reported). The message comes
+from the URL, so the page shows it as a detail line and never as its title:
+
+```tsx title="app/(auth)/error/page.tsx"
+import { ErrorContainer } from "@/components/auth/error"
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams
+  return <ErrorContainer error={error} onError={(cause) => console.error(cause)} />
+}
 ```
 
 ## Route contract
@@ -74,11 +183,14 @@ The flows navigate to hard-coded paths, so mount these routes (or wire your own 
 
 - After sending a magic link, the sign-in flow pushes to `/email-sent`.
 - The verify screen's button opens `/confirm?token_hash=…&type=…`.
+- An OAuth provider returns to `/auth/callback` (`SignIn`'s `callbackPath` changes it).
+- Errors go to `/error?error=…`, and a code from a reset email to `/reset-password`.
 - The middleware (`@zeno-lib/supabase/next-middleware`) redirects unauthenticated users to
-  `/sign-in`.
-- Sign-in returns to the page's `next` query parameter when it is a path on your app: password
-  sign-in pushes to it, and a magic link carries it as its redirect, which `confirm` follows. Any
-  other `next` (another origin, `//host`) is ignored.
+  `/sign-in`, so list `/auth/callback` in its `publicPaths` with the other auth routes.
+- Sign-in returns to the page's `next` query parameter when it is a path on your app, and to `/`
+  otherwise: password sign-in pushes to it, a magic link carries it as its redirect, which `confirm`
+  follows, and an OAuth sign-in carries it through `callback`. Any other `next` (another origin,
+  `//host`) is ignored.
 
 <Callout type="warn">
   **Don't auto-redirect from the verify screen.** The manual button click is a security measure.

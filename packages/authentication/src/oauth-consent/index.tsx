@@ -114,16 +114,16 @@ export function OAuthConsent({
       setDecision(choice)
       const supabase = createClient()
       const options = { skipBrowserRedirect: true }
-      const { data, error } =
-        choice === "approve"
-          ? await supabase.auth.oauth.approveAuthorization(
-              authorizationId,
-              options
-            )
-          : await supabase.auth.oauth.denyAuthorization(
-              authorizationId,
-              options
-            )
+      // A rejected call (network down) must release the buttons too.
+      const { data, error } = await (choice === "approve"
+        ? supabase.auth.oauth.approveAuthorization(authorizationId, options)
+        : supabase.auth.oauth.denyAuthorization(authorizationId, options)
+      ).catch((caught: unknown) => ({
+        data: null,
+        error: {
+          message: caught instanceof Error ? caught.message : String(caught),
+        },
+      }))
       if (error || !data?.redirect_url) {
         toast.error(
           error?.message ?? "No redirect came back. Start again from the app."

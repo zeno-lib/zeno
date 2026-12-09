@@ -11,6 +11,7 @@ interface AuthLayoutProps
   extends Pick<
     AuthProviderProps,
     | "appBaseUrl"
+    | "onMagicLinkRefused"
     | "resetPasswordRedirectPath"
     | "supabase"
     | "verifyRedirectPath"
@@ -27,9 +28,11 @@ interface AuthLayoutProps
 export function AuthLayout({
   appBaseUrl,
   children,
+  footer,
   imageUrl,
   Logo,
   LocaleToggle,
+  onMagicLinkRefused,
   resetPasswordRedirectPath,
   supabase,
   ThemeToggle,
@@ -39,6 +42,7 @@ export function AuthLayout({
   return (
     <AuthProvider
       appBaseUrl={appBaseUrl}
+      onMagicLinkRefused={onMagicLinkRefused}
       resetPasswordRedirectPath={resetPasswordRedirectPath}
       supabase={supabase}
       verifyRedirectPath={verifyRedirectPath}
@@ -68,6 +72,7 @@ export function AuthLayout({
               {children}
             </div>
           </div>
+          {footer}
         </div>
         <Welcome className="lg:hidden" imageUrl={imageUrl} title={title} />
       </main>

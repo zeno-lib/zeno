@@ -27,6 +27,27 @@ export const EmailInput = () => {
   )
 }
 
+export const CodeInput = () => {
+  const { code, loading, setCode } = useAuthForm()
+  return (
+    <div className="flex flex-col gap-1">
+      <Label htmlFor="code">Code</Label>
+      <Input
+        autoComplete="one-time-code"
+        disabled={loading}
+        id="code"
+        inputMode="numeric"
+        onChange={(event: ChangeEvent<HTMLInputElement>) => {
+          setCode(event.target.value.trim())
+        }}
+        placeholder="123456"
+        required
+        value={code}
+      />
+    </div>
+  )
+}
+
 export const PasswordInput = () => {
   const { loading, password, setPassword } = useAuthForm()
   return (
