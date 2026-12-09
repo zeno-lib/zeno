@@ -1,5 +1,11 @@
 # @zeno-lib/schema
 
+## 0.7.0
+
+### Minor Changes
+
+- a7ef963: The `drizzle-orm` peer moves to `1.0.0-rc.6`, which is ESM only.
+
 ## 0.6.0
 
 ### Minor Changes

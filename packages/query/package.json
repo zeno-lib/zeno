@@ -1,6 +1,6 @@
 {
   "name": "@zeno-lib/query",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "repository": {
     "url": "https://github.com/zeno-lib/zeno.git",
     "directory": "packages/query"
@@ -55,22 +55,22 @@
     "types:check": "tsc --noEmit"
   },
   "dependencies": {
-    "devalue": "^6.0.3"
+    "devalue": "^6.0.4"
   },
   "devDependencies": {
-    "@tanstack/react-query": "^5.107.1",
-    "@types/node": "26.6.6",
-    "@types/react": "19.3.0",
+    "@tanstack/react-query": "^5.108.4",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@zeno-lib/test": "workspace:^",
     "@zeno-lib/typescript": "workspace:^",
     "@zeno-lib/ui": "workspace:^",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.8",
     "typescript": "7.0.2",
-    "vite": "8.3.8",
-    "vitest": "5.1.0"
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "@tanstack/react-query": ">=5.66.0",

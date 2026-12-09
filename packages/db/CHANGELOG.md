@@ -1,5 +1,16 @@
 # @zeno-lib/db
 
+## 0.22.0
+
+### Minor Changes
+
+- a7ef963: The `drizzle-orm` and `drizzle-kit` peers move to `1.0.0-rc.6`. Drizzle no longer installs
+  its own decoders on the postgres-js client, so `db.execute(sql)` now returns what postgres-js
+  parses by default: a `timestamptz`, `timestamp` or `date` column comes back as a `Date`, not a
+  string, and loses its microseconds. Cast it to `text` in the SQL to keep the old value. Typed
+  selects and relational queries are unchanged. `drizzle-orm` is now ESM only, and drops its
+  query cache (`db.$cache`, `.$withCache()`) and `.concurrently()` on indexes.
+
 ## 0.21.0
 
 ### Minor Changes

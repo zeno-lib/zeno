@@ -1,20 +1,17 @@
 // The approval card's script, bundled into the card's HTML at build time. It
 // runs in the host's sandboxed iframe: every value is set as text, never as
 // HTML, because the entity and the values come from the database.
+import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps"
 import {
   App,
   applyDocumentTheme,
   applyHostFonts,
   applyHostStyleVariables,
-  type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps"
 import type { ChangeDescription } from "@zeno-lib/db/next"
 import { formatValue, singleLine } from "../agent-tools.ts"
-import {
-  APPLY_TOOL,
-  type ApprovalContent,
-  PROPOSAL_META_KEY,
-} from "../approval-protocol.ts"
+import type { ApprovalContent } from "../approval-protocol.ts"
+import { APPLY_TOOL, PROPOSAL_META_KEY } from "../approval-protocol.ts"
 
 type ToolResult = {
   readonly content?: readonly {
@@ -165,6 +162,7 @@ const showOutcome = async (result: ToolResult) => {
       }
       return
     }
+    // biome-ignore-start lint/suspicious/noUnnecessaryConditions: Biome can't evaluate the Exclude<ProposalRefusal, "stale"> in ApprovalContent, so it misses these statuses.
     case "used":
       // Confirmed before, which may or may not have saved: never "not saved",
       // or the model proposes the change again.
@@ -178,6 +176,7 @@ const showOutcome = async (result: ToolResult) => {
     case "expired":
     case "wrong-user":
     case "invalid":
+    // biome-ignore-end lint/suspicious/noUnnecessaryConditions: see the start.
     case "failed":
       eyebrow.textContent = "Change not saved"
       say(content.message, "danger")
