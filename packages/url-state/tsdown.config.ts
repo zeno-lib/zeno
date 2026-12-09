@@ -8,6 +8,7 @@ export default defineConfig({
   },
   dts: true,
   entry: {
+    parsers: "src/parsers.ts",
     "stored-query-states": "src/stored-query-states.ts",
   },
 })

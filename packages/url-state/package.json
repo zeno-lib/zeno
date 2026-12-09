@@ -7,6 +7,11 @@
   },
   "type": "module",
   "exports": {
+    "./parsers": {
+      "types": "./dist/parsers.d.mts",
+      "import": "./dist/parsers.mjs",
+      "default": "./dist/parsers.mjs"
+    },
     "./stored-query-states": {
       "types": "./dist/stored-query-states.d.mts",
       "import": "./dist/stored-query-states.mjs",

@@ -12,6 +12,11 @@ keeps the last choice in local storage and puts it back when the user returns to
 none of the page's states.
 
 The package also ships two list parsers that read a list safely after its allowed values change.
+It has two entries:
+
+- `@zeno-lib/url-state/parsers`: `defineQueryStates`, the list parsers, `createQueryStatesStorage`
+  and the `QueryStates` type. It is server-safe, so a server component can read the same states.
+- `@zeno-lib/url-state/stored-query-states`: the `useStoredQueryStates` hook, a client module.
 
 ## Installation
 
@@ -42,14 +47,13 @@ under, so it must be unique within the app. Each field is a nuqs parser, or `[ur
 when the URL should spell it differently from the code. Call it at module scope: the hook reads
 it on its first render only.
 
-```tsx title="src/app/tasks/filters.tsx"
-"use client"
+Keep the definition in a file without `"use client"`, and import nuqs' parsers from
+`nuqs/server` there: nuqs' root entry is a client module, so a server component importing from it
+gets client references instead of the parsers.
 
-import {
-  defineQueryStates,
-  parseAsLiteralList,
-} from "@zeno-lib/url-state/stored-query-states"
-import { parseAsBoolean, parseAsString } from "nuqs"
+```ts title="src/app/tasks/filters.ts"
+import { defineQueryStates, parseAsLiteralList } from "@zeno-lib/url-state/parsers"
+import { parseAsBoolean, parseAsString } from "nuqs/server"
 
 export const taskFilters = defineQueryStates("tasks", {
   assignee: parseAsString,
@@ -100,7 +104,7 @@ signed in, which keeps and restores nothing. A small hook of your own does it on
 ```ts title="src/lib/use-user-query-states.ts"
 "use client"
 
-import type { QueryStates } from "@zeno-lib/url-state/stored-query-states"
+import type { QueryStates } from "@zeno-lib/url-state/parsers"
 import { useStoredQueryStates } from "@zeno-lib/url-state/stored-query-states"
 import type { ParserMap } from "nuqs"
 import { useCurrentUser } from "@/lib/current-user"
@@ -126,19 +130,42 @@ filter" and shows everything.
   default: the usual shape of an enum filter.
 
 ```ts
-import { parseAsListOf } from "@zeno-lib/url-state/stored-query-states"
-import { parseAsString } from "nuqs"
+import { parseAsListOf } from "@zeno-lib/url-state/parsers"
+import { parseAsString } from "nuqs/server"
 
 const hiddenColumns = ["hide", parseAsListOf(parseAsString).withDefault([])] as const
 ```
 
 ## Server rendering
 
-- **The module is a client module** (`"use client"`). Import it, and call `defineQueryStates`,
-  from client components only: a server component that imports it gets client references, not
-  the functions.
-- **The hook reads `useSearchParams`**, so a statically rendered page needs a `Suspense` boundary
-  around the component that calls it, or `next build` fails. A dynamically rendered page doesn't.
+A server component reads the same states from the page's `searchParams` with nuqs' `createLoader`,
+so it can fetch exactly what the client shows:
+
+```tsx title="src/app/tasks/page.tsx"
+import { createLoader, type SearchParams } from "nuqs/server"
+import { taskFilters } from "./filters"
+import { TaskFilters } from "./task-filters"
+
+const loadTaskFilters = createLoader(taskFilters.parsers, { urlKeys: taskFilters.urlKeys })
+
+export default async function TasksPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>
+}) {
+  const { statuses, mine } = await loadTaskFilters(searchParams)
+  const tasks = await listTasks({ statuses, mine })
+  // ...
+}
+```
+
+The server only sees the URL. When it names none of the states, the server renders the defaults,
+and the hook restores the stored choice after hydration; the page's client part should read its
+values from the hook, not from what the server loaded.
+
+The hook reads `useSearchParams`, so a statically rendered page needs a `Suspense` boundary around
+the component that calls it, or `next build` fails. A dynamically rendered page, such as one that
+awaits `searchParams`, doesn't.
 
 ## Reading what is stored
 

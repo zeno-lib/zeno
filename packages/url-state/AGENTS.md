@@ -5,6 +5,11 @@ URL state on [nuqs](https://nuqs.dev) that local storage remembers. The user gui
 
 ## Rules
 
+- **`parsers.ts` stays server-safe.** No `"use client"`, no React or `next/navigation`, and its
+  runtime imports come from `nuqs/server`: nuqs' root entry is itself a `"use client"` module, so
+  importing a value from it turns every export of `parsers` into a client reference on the server.
+  Type-only imports from `nuqs` are fine. Anything that needs the browser goes in
+  `stored-query-states.ts`.
 - **Never read storage in the server snapshot.** `useSyncExternalStore`'s server snapshot is
   `null`, so the server and hydration render the URL's states and only the next render restores.
   Reading storage there mismatches on every full load with something stored.

@@ -1,10 +1,10 @@
-import { parseAsBoolean } from "nuqs"
+import { parseAsBoolean } from "nuqs/server"
 import { describe, expect, test } from "vitest"
 import {
   createQueryStatesStorage,
   defineQueryStates,
   parseAsLiteralList,
-} from "./stored-query-states"
+} from "./parsers"
 
 const { parsers, urlKeys } = defineQueryStates("filters", {
   archived: parseAsBoolean.withDefault(false),
