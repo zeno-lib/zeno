@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { sharedOptions } from "./options"
 
 // The SDK drops an event when a pattern matches its exception's value.
@@ -6,24 +6,40 @@ const isIgnored = (value: string) =>
   sharedOptions().ignoreErrors.some((pattern) => pattern.test(value))
 
 describe("ignoreErrors", () => {
-  it.each([
-    "Failed to fetch",
-    // Sentry's fetch instrumentation appends the request's host.
-    "Failed to fetch (abcd.supabase.co)",
-    "Load failed",
-    "NetworkError when attempting to fetch resource.",
-    "The network connection was lost.",
-    "TypeError: Failed to fetch",
-  ])("drops a fetch that got no answer: %s", (value) => {
-    expect(isIgnored(value)).toBe(true)
+  describe("in the browser", () => {
+    beforeEach(() => {
+      vi.stubGlobal("window", {})
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it.each([
+      "Failed to fetch",
+      // Sentry's fetch instrumentation appends the request's host.
+      "Failed to fetch (abcd.supabase.co)",
+      "Load failed",
+      "NetworkError when attempting to fetch resource.",
+      "The network connection was lost.",
+      "TypeError: Failed to fetch",
+    ])("drops a fetch that got no answer: %s", (value) => {
+      expect(isIgnored(value)).toBe(true)
+    })
+
+    it.each([
+      "Failed to fetch the project's documents",
+      "Query selectProjectQuery failed with status 500",
+      "x.map is not a function",
+    ])("reports anything else: %s", (value) => {
+      expect(isIgnored(value)).toBe(false)
+    })
   })
 
-  it.each([
-    "Failed to fetch the project's documents",
-    "Query selectProjectQuery failed with status 500",
-    "x.map is not a function",
-  ])("reports anything else: %s", (value) => {
-    expect(isIgnored(value)).toBe(false)
+  // The browser copy of a server error is redacted, so a server error worded
+  // like a network failure would reach Sentry from neither side.
+  it("reports a server error worded like a network failure", () => {
+    expect(isIgnored("Failed to fetch")).toBe(false)
   })
 })
 

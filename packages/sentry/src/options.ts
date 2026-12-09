@@ -54,7 +54,10 @@ export function sharedOptions({
       urlQueryParams: { deny: deniedQueryParams },
     },
     enabled,
-    ignoreErrors: [NETWORK_FAILURE],
+    // Only a browser `fetch` fails with these words. On the server they could
+    // only match an app's own error, whose browser copy is redacted, so it would
+    // reach Sentry from neither side.
+    ignoreErrors: typeof window === "undefined" ? [] : [NETWORK_FAILURE],
     tracesSampleRate: 1,
   } satisfies SentryOptions
 }

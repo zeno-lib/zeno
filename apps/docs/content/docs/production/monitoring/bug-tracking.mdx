@@ -108,7 +108,7 @@ Without `NEXT_PUBLIC_ENVIRONMENT` or `enabled`, nothing is reported, in producti
 | `enabled` | `config.enabled` | See [Turning it on](#turning-it-on). |
 | `dataCollection.stackFrameVariables` | `false` | The SDK filters local variables by name, but production server bundles are minified, so a secret held in a local goes out under a mangled name. |
 | `dataCollection.urlQueryParams` | `{ deny: config.deniedQueryParams }` | Filters query params the SDK's own list misses. |
-| `ignoreErrors` | browser network failures | See [Network failures](#network-failures). |
+| `ignoreErrors` | browser network failures, in the browser only | See [Network failures](#network-failures). |
 | `tracesSampleRate` | `1` | Traces every request. Lower it for a busy app. |
 
 It takes:
@@ -157,6 +157,10 @@ request's host, so the pattern matches all of these:
 
 A server that answers with an error status resolves `fetch`, so that is still reported. The cost:
 a request blocked by CORS or a Content Security Policy fails the same way, and is dropped too.
+
+The filter only applies in the browser. On the server, these words can only come from your own
+code, and the browser copy of a server error is redacted, so dropping it there would hide the error
+on both sides.
 
 ## Linking browser and server errors
 
