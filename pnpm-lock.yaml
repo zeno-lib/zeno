@@ -337,9 +337,6 @@ importers:
       '@zeno-lib/supabase':
         specifier: workspace:^
         version: link:../supabase
-      next:
-        specifier: '>=16'
-        version: 16.4.6(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: '>=19'
         version: 19.3.1
@@ -368,9 +365,18 @@ importers:
       '@zeno-lib/ui':
         specifier: workspace:^
         version: link:../ui
+      next:
+        specifier: ^16.4.6
+        version: 16.4.6(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       sonner:
         specifier: ^2.0.8
         version: 2.0.8(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      tsdown:
+        specifier: ^0.23.8
+        version: 0.23.8(tsx@4.23.15)(typescript@7.0.2)
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
       vite:
         specifier: 8.4.1
         version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)

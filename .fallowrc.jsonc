@@ -12,6 +12,14 @@
     // Listed so that Turbo builds the docs app before the e2e tests run.
     "@zeno-lib/docs"
   ],
+  // `next typegen` reads this app's routes by path; only `tsc` checks it.
+  "supportEntry": ["packages/authentication/test/typed-routes/app/**"],
+  "ignoreExports": [
+    {
+      "file": "packages/authentication/test/typed-routes/app/**/route.ts",
+      "exports": ["GET"]
+    }
+  ],
   "health": {
     // The shadcn primitives, which Zeno mirrors and doesn't refactor.
     "ignore": ["packages/ui/src/**"]

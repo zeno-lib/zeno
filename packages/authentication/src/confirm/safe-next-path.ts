@@ -1,3 +1,5 @@
+import type { Route } from "next"
+
 /**
  * `value` as a path on the app to send the user to after sign-in, or `null`
  * when it would leave the app. `origins` are the app's own: the first one
@@ -9,7 +11,7 @@
 export function safeNextPath(
   value: string | null | undefined,
   origins: string | readonly string[]
-): string | null {
+): Route | null {
   const allowed = (typeof origins === "string" ? [origins] : origins).map(
     (origin) => new URL(origin).origin
   )
@@ -27,5 +29,5 @@ export function safeNextPath(
   if (!allowed.includes(url.origin) || url.pathname.startsWith("//")) {
     return null
   }
-  return `${url.pathname}${url.search}${url.hash}`
+  return `${url.pathname}${url.search}${url.hash}` as Route
 }
