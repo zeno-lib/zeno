@@ -12,6 +12,10 @@ export interface PageInput {
  * more follow this page.
  */
 export interface Page<TItem> {
+  /**
+   * Whether more rows follow: `false` once the next page would start past
+   * `maxOffset`.
+   */
   readonly hasMore: boolean
   readonly items: TItem[]
   readonly total: number
@@ -61,9 +65,19 @@ export const toPageLimits = (paged: true | PageOptions): PageLimits => {
   return limits
 }
 
-/** What a paged query's description says of its result and how to page. */
-export const describePage = ({ defaultLimit, maxLimit }: PageLimits) =>
-  `Returns items (${defaultLimit} by default, at most ${maxLimit}), total (how many rows match in all) and hasMore (whether more rows follow this page). For the next page, call again with offset set to this offset plus limit.`
+/**
+ * `page` with `hasMore` turned `false` once the next page would start past
+ * `maxOffset`, which the query refuses.
+ */
+export const stopAtMaxOffset = <TPage>(
+  page: TPage,
+  { limit, offset }: PageInput,
+  { maxOffset }: PageLimits
+): TPage =>
+  offset + limit > maxOffset &&
+  (page as Partial<Page<unknown>> | null | undefined)?.hasMore === true
+    ? ({ ...page, hasMore: false } as TPage)
+    : page
 
 /** `items` mapped one by one, `total` and `hasMore` kept. */
 export const mapPage = <TItem, TNext>(

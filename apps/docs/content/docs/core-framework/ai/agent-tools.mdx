@@ -79,8 +79,9 @@ export const listPostsQuery = defineQuery({
 })
 ```
 
-`paged: true` takes 20 rows by default and at most 50, and adds the sentence that tells the model
-how to read `total` and `hasMore` and ask for the next page.
+`paged: true` takes 20 rows by default and at most 50, and adds a few sentences that tell the model
+how to read `total` and `hasMore`, how to ask for the next page, and what happens at the largest
+offset.
 
 ## Approvals that show the change
 

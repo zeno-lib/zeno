@@ -6,6 +6,15 @@ import type {
   ActionError,
   ActionResult,
   ChangeDescription,
+  DefinedPagedQuery,
+  DefinedQuery,
+  OutputSchema,
+  Page,
+  PagedQueryOptions,
+  PageInput,
+  PageOptions,
+  QueryOptions,
+  RequestContext,
   RunResultFor,
 } from "./next.ts"
 import { createRequestDb } from "./next.ts"
@@ -174,26 +183,235 @@ test("a paged query hands run limit and offset, and must resolve to a page", () 
   defineQuery({
     description: "List rows.",
     name: "list_rows",
-    // @ts-expect-error: a paged query resolves to `{ items, total, hasMore }`
     paged: true,
+    // @ts-expect-error: a paged query resolves to `{ items, total, hasMore }`
     run: () => [1, 2],
     schema: z.object({}),
   })
 })
 
-test("a paged query takes bounds declared as const", () => {
-  const bounds = { maxLimit: 10 } as const
-  defineQuery({
+test("a paged query takes bounds declared as const, as a host shares them, and a list of definitions, paged or not, reads paged?.maxLimit", () => {
+  const PAGE_BOUNDS = { maxLimit: 100, maxOffset: 10_000 } as const
+  const Filters = z.object({
+    search: z.string().optional(),
+    status: z.enum(["open", "done"]).optional(),
+    team: z.string(),
+  })
+  const listRows = defineQuery({
     description: "List rows.",
     name: "list_rows",
-    paged: bounds,
-    run: (_db, { limit, offset }) => ({
+    paged: PAGE_BOUNDS,
+    run: (_db, { limit, offset, ...filters }, { claims }) => ({
       hasMore: false,
-      items: [],
+      items: [{ ...filters, owner: claims.sub }],
       total: limit + offset,
     }),
+    schema: Filters.pick({ search: true, status: true }).extend({
+      mine: z.boolean().default(false),
+    }),
+  })
+  const getRow = defineQuery({
+    description: "Read a row.",
+    name: "get_row",
+    run: (_db, id) => id,
+    schema: z.number(),
+  })
+  const maxLimits = [listRows.definition, getRow.definition].map(
+    ({ paged }) => paged?.maxLimit
+  )
+
+  expectTypeOf(maxLimits).toEqualTypeOf<(number | undefined)[]>()
+})
+
+test("a helper that takes a paged query's schema as a type parameter type-checks", () => {
+  const definePagedList = <TSchema extends z.ZodObject>(
+    schema: TSchema,
+    list: (input: z.output<TSchema> & PageInput) => Page<unknown>
+  ) =>
+    defineQuery({
+      description: "List rows.",
+      name: "list_rows",
+      paged: true,
+      run: (_db, input) => list(input),
+      schema,
+    })
+  const query = definePagedList(
+    z.object({ status: z.string() }),
+    ({ offset, status }) => ({ hasMore: false, items: [status], total: offset })
+  )
+
+  expectTypeOf(query).toBeCallableWith({ limit: 5, status: "open" })
+  expectTypeOf(query.definition.paged.maxLimit).toEqualTypeOf<number>()
+})
+
+test("a helper that spreads a paged query's options type-checks, through PagedQueryOptions or QueryOptions", () => {
+  const PAGE_BOUNDS = { maxLimit: 100, maxOffset: 10_000 } as const
+  // As on main, before `QueryOptions` took `paged`.
+  const defineAdminList = <TInput, TParsedInput, TResult extends Page<unknown>>(
+    options: PagedQueryOptions<RequestContext, TInput, TParsedInput, TResult>
+  ) => defineQuery({ ...options, description: `Admin: ${options.description}` })
+  const defineHostList = <TInput, TParsedInput, TResult extends Page<unknown>>(
+    options: Omit<
+      QueryOptions<
+        RequestContext,
+        TInput,
+        TParsedInput,
+        TResult,
+        OutputSchema,
+        true
+      >,
+      "paged"
+    >
+  ) => defineQuery({ ...options, paged: PAGE_BOUNDS })
+  const list = {
+    description: "List rows.",
+    name: "list_rows",
+    schema: z.object({ status: z.string().optional() }),
+  }
+  const adminList = defineAdminList({
+    ...list,
+    paged: true,
+    run: (_db, { limit, status }) => ({
+      hasMore: false,
+      items: [status ?? ""],
+      total: limit,
+    }),
+  })
+  const hostList = defineHostList({
+    ...list,
+    run: (_db, { offset, status }) => ({
+      hasMore: false,
+      items: [status ?? ""],
+      total: offset,
+    }),
+  })
+
+  expectTypeOf(adminList).toBeCallableWith({ limit: 5, status: "open" })
+  expectTypeOf(hostList.definition.paged.maxLimit).toEqualTypeOf<number>()
+})
+
+test("a helper generic over a paged query's result types what it returns as DefinedPagedQuery", () => {
+  const defineAdminList = <TInput, TParsedInput, TResult extends Page<unknown>>(
+    options: PagedQueryOptions<RequestContext, TInput, TParsedInput, TResult>
+  ): DefinedPagedQuery<RequestContext, TInput, TParsedInput, TResult> =>
+    defineQuery({ ...options, description: `Admin: ${options.description}` })
+  const adminList = defineAdminList({
+    description: "List rows.",
+    name: "list_rows",
+    paged: true,
+    run: (_db, { limit, status }) => ({
+      hasMore: false,
+      items: [status ?? ""],
+      total: limit,
+    }),
+    schema: z.object({ status: z.string().optional() }),
+  })
+
+  expectTypeOf(adminList).toBeCallableWith({ limit: 5, status: "open" })
+  expectTypeOf(adminList.definition.paged.maxLimit).toEqualTypeOf<number>()
+})
+
+test("defineQuery's object form returns a DefinedPagedQuery for a paged query and a DefinedQuery for any other", () => {
+  type Filters = { status?: string | undefined }
+  const schema = z.object({ status: z.string().optional() })
+  const listRows = defineQuery({
+    description: "List rows.",
+    name: "list_rows",
+    paged: true,
+    run: (_db, { status }) => ({
+      hasMore: false,
+      items: [status ?? ""],
+      total: 1,
+    }),
+    schema,
+  })
+  const getRows = defineQuery({
+    description: "Read rows.",
+    name: "get_rows",
+    run: (_db, { status }) => [status ?? ""],
+    schema,
+  })
+
+  expectTypeOf(listRows).toEqualTypeOf<
+    DefinedPagedQuery<
+      RequestContext,
+      Filters,
+      Filters,
+      { hasMore: boolean; items: string[]; total: number }
+    >
+  >()
+  expectTypeOf(getRows).toEqualTypeOf<
+    DefinedQuery<RequestContext, Filters, Filters, string[]>
+  >()
+})
+
+test("a paged query's type arguments, written out, need paged's type after OutputSchema: true, or PageOptions for bounds", () => {
+  type Filters = { status?: string | undefined }
+  const query = defineQuery<Filters, Filters, Page<string>, OutputSchema, true>(
+    {
+      description: "List rows.",
+      name: "list_rows",
+      paged: true,
+      run: (_db, { limit, status }) => ({
+        hasMore: false,
+        items: [status ?? ""],
+        total: limit,
+      }),
+      schema: z.object({ status: z.string().optional() }),
+    }
+  )
+  const bounded = defineQuery<
+    Filters,
+    Filters,
+    Page<string>,
+    OutputSchema,
+    PageOptions
+  >({
+    description: "List rows.",
+    name: "list_rows",
+    paged: { maxLimit: 10 },
+    run: (_db, { limit, status }) => ({
+      hasMore: false,
+      items: [status ?? ""],
+      total: limit,
+    }),
+    schema: z.object({ status: z.string().optional() }),
+  })
+
+  expectTypeOf(query.definition.paged.maxLimit).toEqualTypeOf<number>()
+  expectTypeOf(bounded.definition.paged.maxLimit).toEqualTypeOf<number>()
+})
+
+test("a paged query's hasMore is a boolean, which maxOffset may turn false", () => {
+  const query = defineQuery({
+    description: "List rows.",
+    name: "list_rows",
+    paged: true,
+    run: (_db) => ({ hasMore: true, items: [1], total: 1 }),
     schema: z.object({}),
   })
+
+  expectTypeOf(query)
+    .returns.resolves.toHaveProperty("hasMore")
+    .toEqualTypeOf<boolean>()
+  expectTypeOf(query.definition.invoke)
+    .returns.resolves.toHaveProperty("hasMore")
+    .toEqualTypeOf<boolean>()
+})
+
+test("a paged query whose schema is an empty object takes limit and offset", () => {
+  const query = defineQuery({
+    description: "List rows.",
+    name: "list_rows",
+    paged: true,
+    run: (_db, { limit, offset }) => {
+      expectTypeOf(limit).toEqualTypeOf<number>()
+      return { hasMore: false, items: [], total: offset }
+    },
+    schema: z.object({}),
+  })
+
+  expectTypeOf(query).toBeCallableWith({ limit: 5, offset: 10 })
 })
 
 test("a query's run must resolve to what its outputSchema takes, as JSON, while the export resolves to what run returned", () => {
@@ -354,17 +572,15 @@ test("a paged query's outputSchema is one item's", () => {
     }),
     schema: z.object({}),
   })
-  // A variable, so that TypeScript reports every overload's error on one line.
-  const textIds = {
+  defineQuery({
     description: "List posts.",
     name: "list_posts",
     outputSchema: z.object({ id: z.number() }),
-    paged: true as const,
+    paged: true,
+    // @ts-expect-error: each item needs a numeric id
     run: () => ({ hasMore: false, items: [{ id: "1" }], total: 1 }),
     schema: z.object({}),
-  }
-  // @ts-expect-error: each item needs a numeric id
-  defineQuery(textIds)
+  })
 })
 
 test("a field that coerces takes what run reads, such as a numeric column's string", () => {
@@ -470,16 +686,24 @@ test("a positional action carries no definition", () => {
   expectTypeOf(action.definition).toBeUnknown()
 })
 
-test("a paged query's schema must be a Zod object, since paged adds limit and offset to it", () => {
+test("a paged query's schema must be a Zod object without limit and offset, since paged adds them", () => {
   defineQuery({
     description: "List rows.",
     name: "list_rows",
-    // @ts-expect-error: no overload takes paged with a union schema
     paged: true,
     run: () => ({ hasMore: false, items: [], total: 0 }),
+    // @ts-expect-error: a union is no Zod object
     schema: z.union([
       z.object({ id: z.number() }),
       z.object({ slug: z.string() }),
     ]),
+  })
+  defineQuery({
+    description: "List rows.",
+    name: "list_rows",
+    paged: true,
+    run: () => ({ hasMore: false, items: [], total: 0 }),
+    // @ts-expect-error: `paged` adds `limit` itself
+    schema: z.object({ limit: z.number() }),
   })
 })

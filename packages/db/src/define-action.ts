@@ -1,9 +1,13 @@
 import type { ZodObject, ZodType } from "zod"
 import type { ActionIssue, ActionResult } from "./action-result.ts"
 import { FieldValidationError, toActionError } from "./action-result.ts"
-import { pagedOutputSchemaOf, withPageSchema } from "./page-schemas.ts"
+import {
+  describePage,
+  pagedOutputSchemaOf,
+  withPageSchema,
+} from "./page-schemas.ts"
 import type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
-import { describePage, toPageLimits } from "./pages.ts"
+import { stopAtMaxOffset, toPageLimits } from "./pages.ts"
 
 /**
  * The slice of a schema `defineAction` needs: a throwing `parse`, plus the
@@ -30,7 +34,7 @@ export type OutputSchema = ZodType
  * The JSON `run`'s result must make: what `TOutputSchema` takes. `unknown` for
  * a schema typed only by its output, such as `z.ZodType<Post>`.
  */
-type OutputSchemaInput<TOutputSchema> = TOutputSchema extends {
+export type OutputSchemaInput<TOutputSchema> = TOutputSchema extends {
   readonly _zod: { readonly input: unknown }
 }
   ? TOutputSchema["_zod"]["input"]
@@ -155,56 +159,163 @@ export type DescribeChange<
 ) => ChangeDescription | Promise<ChangeDescription>
 
 /**
- * The object form of `defineQuery`: the positional pair, plus the `name` and
- * `description` a tool list shows a model. The name is the tool's: 1 to 64
- * letters, digits, `_` or `-`. `outputSchema`, optional, is what the query
- * answers, and `run` must resolve to what it takes.
+ * A query's input beside `limit` and `offset`. Zod types an empty object as
+ * `Record<string, never>`, so here it is `{}`.
  */
-export interface QueryOptions<
+export type OwnInput<TInput> = [TInput] extends [Record<string, never>]
+  ? string extends keyof TInput
+    ? Record<never, never>
+    : TInput
+  : TInput
+
+/**
+ * The `name` and `description` a tool list shows a model. The name is 1 to 64
+ * letters, digits, `_` or `-`.
+ */
+export interface DefinitionOptions {
+  description: string
+  name: string
+}
+
+/** Whether `paged` makes a query a paged one. */
+type IsPaged<TPagedOption> = [TPagedOption] extends [undefined] ? false : true
+
+/**
+ * A query's `paged` key: required on a paged query, so a helper that takes
+ * `PagedQueryOptions` can't leave it out.
+ */
+type PagedKey<TPagedOption> = [TPagedOption] extends [undefined]
+  ? { paged?: undefined }
+  : { paged: TPagedOption }
+
+/** Why TypeScript refuses a paged query's schema with `limit` or `offset`. */
+type LimitOrOffsetInSchema =
+  "a paged query adds limit and offset to its schema, which can't hold them already"
+
+/**
+ * A paged query's schema: a Zod object without `limit` or `offset`, typed by
+ * its `shape` alone, so a helper keeps the query's own types.
+ */
+interface PagedQuerySchema {
+  readonly shape: {
+    readonly [key: string]: unknown
+    readonly limit?: LimitOrOffsetInSchema
+    readonly offset?: LimitOrOffsetInSchema
+  }
+}
+
+/**
+ * What an object form query's `run` receives: the parsed input, with `limit`
+ * and `offset` on a paged query.
+ */
+export type QueryRunInput<
+  TParsedInput,
+  TPaged extends boolean,
+> = TPaged extends true ? TParsedInput & PageInput : TParsedInput
+
+/**
+ * What an object form query's `run` may resolve to: what its `outputSchema`
+ * takes (`RunResultFor`), and on a paged query a page of them.
+ */
+export type QueryRunResult<TJson, TPaged extends boolean> = TPaged extends true
+  ? Page<RunResultFor<TJson>>
+  : RunResultFor<TJson>
+
+/**
+ * The object form of `defineQuery`. `outputSchema`, optional, is what the query
+ * answers; on a paged query it is one item's, and `paged` adds `limit` and
+ * `offset` to `schema`.
+ */
+export type QueryOptions<
   TContext extends ActionContext<unknown>,
   TInput,
   TParsedInput,
   TResult,
   TOutputSchema = OutputSchema,
-> {
-  description: string
-  name: string
-  outputSchema?: TOutputSchema
-  run: QueryRun<TContext, TParsedInput, TResult>
-  schema: ActionSchema<TInput, TParsedInput>
-}
+  TPagedOption extends true | PageOptions | undefined = undefined,
+> = DefinitionOptions &
+  PagedKey<TPagedOption> & {
+    outputSchema?: TOutputSchema
+    run: QueryRun<
+      TContext,
+      QueryRunInput<TParsedInput, IsPaged<TPagedOption>>,
+      TResult
+    >
+    // A paged query's schema must also be a Zod object without `limit` or
+    // `offset`; any other query takes any Standard Schema with a `parse`.
+    schema: ActionSchema<TInput, TParsedInput> &
+      (true extends IsPaged<TPagedOption> ? PagedQuerySchema : unknown)
+  }
 
 /**
- * The object form of `defineQuery` for a paged query: `paged` adds `limit` and
- * `offset` to `schema`, and `outputSchema` describes one item.
+ * `QueryOptions` for a paged query, which a helper that builds paged queries
+ * takes, since TypeScript can't check a `paged` whose type is a type parameter.
  */
-export interface PagedQueryOptions<
+export type PagedQueryOptions<
   TContext extends ActionContext<unknown>,
   TInput,
   TParsedInput,
   TResult extends Page<unknown>,
   TOutputSchema = OutputSchema,
-> extends Omit<
-    QueryOptions<TContext, TInput, TParsedInput, TResult, TOutputSchema>,
-    "outputSchema" | "run"
-  > {
-  outputSchema?: TOutputSchema
-  paged: true | PageOptions
-  run: QueryRun<TContext, TParsedInput & PageInput, TResult>
-  schema: ActionSchema<TInput, TParsedInput> & ZodObject
+> = QueryOptions<
+  TContext,
+  TInput,
+  TParsedInput,
+  TResult,
+  TOutputSchema,
+  true | PageOptions
+>
+
+/**
+ * The page a paged query answers: its `hasMore` is a `boolean`, whatever
+ * `run`'s type says, since it turns `false` past `maxOffset`.
+ */
+type PagedOutput<TResult> = {
+  [TKey in keyof TResult]: TKey extends "hasMore" ? boolean : TResult[TKey]
 }
 
-/** The object form of `defineAction`: a query's fields, plus `describeChange`. */
+/** What `defineQuery`'s object form returns for a query that isn't paged. */
+export type DefinedQuery<
+  TContext extends ActionContext<unknown>,
+  TInput,
+  TParsedInput,
+  TResult,
+> = Defined<
+  (input: TInput) => Promise<ActionValue<TResult>>,
+  QueryDefinition<TContext, TInput, TParsedInput, TResult>
+>
+
+/**
+ * What `defineQuery`'s object form returns for a paged query. Its definition
+ * holds the bounds.
+ */
+export type DefinedPagedQuery<
+  TContext extends ActionContext<unknown>,
+  TInput,
+  TParsedInput,
+  TResult,
+> = Defined<
+  (
+    input: OwnInput<TInput> & Partial<PageInput>
+  ) => Promise<ActionValue<PagedOutput<TResult>>>,
+  QueryDefinition<
+    TContext,
+    OwnInput<TInput> & Partial<PageInput>,
+    OwnInput<TParsedInput> & PageInput,
+    PagedOutput<TResult>
+  > & { readonly paged: PageLimits }
+>
+
+/** The object form of `defineAction`, which may take a `describeChange`. */
 export interface ActionOptions<
   TContext extends ActionContext<unknown>,
   TInput,
   TParsedInput,
   TResult,
-> extends Omit<
-    QueryOptions<TContext, TInput, TParsedInput, TResult>,
-    "outputSchema"
-  > {
+> extends DefinitionOptions {
   describeChange?: DescribeChange<TContext, TParsedInput>
+  run: ActionHandler<TContext, TParsedInput, TResult>
+  schema: ActionSchema<TInput, TParsedInput>
 }
 
 /** The object form of `defineFormAction`, with its validating schema. */
@@ -213,10 +324,8 @@ export interface FormActionOptions<
   TInput,
   TParsedInput,
   TResult,
-> {
+> extends DefinitionOptions {
   describeChange?: DescribeChange<TContext, TParsedInput>
-  description: string
-  name: string
   run: ActionHandler<TContext, TParsedInput, TResult>
   schema: FormActionSchema<TInput, TParsedInput>
 }
@@ -234,7 +343,7 @@ export interface QueryDefinition<
   TInput,
   TParsedInput,
   TResult,
-> extends QueryOptions<TContext, TInput, TParsedInput, TResult> {
+> extends DefinitionOptions {
   invoke: (input: unknown, context: TContext) => Promise<ActionValue<TResult>>
   readonly kind: "query"
   /**
@@ -247,6 +356,8 @@ export interface QueryDefinition<
    */
   readonly paged?: PageLimits
   readonly readOnly: true
+  run: ActionHandler<TContext, TParsedInput, TResult>
+  schema: ActionSchema<TInput, TParsedInput>
 }
 
 /**
@@ -344,59 +455,38 @@ export interface DefineAction<TContext extends ActionContext<unknown>> {
 
 /**
  * `defineAction` for a query. The object form,
- * `defineQuery({ name, description, schema, run })`, marks it read-only. With
- * an `outputSchema`, `run` must resolve to what it takes (`RunResultFor`).
+ * `defineQuery({ name, description, schema, run })`, marks it read-only. A
+ * paged query's type arguments, written out, need `paged`'s type after
+ * `OutputSchema`: `true`, or `PageOptions` for bounds.
  */
 export interface DefineQuery<TContext extends ActionContext<unknown>> {
   <TInput, TParsedInput, TResult>(
     schema: ActionSchema<TInput, TParsedInput>,
     handler: ActionHandler<TContext, TParsedInput, TResult>
   ): (input: TInput) => Promise<ActionValue<TResult>>
+  // One signature, so TypeScript reports a mistake where it is, not as another
+  // overload's.
   <
     TInput,
     TParsedInput,
-    TResult extends Page<RunResultFor<OutputSchemaInput<TOutputSchema>>>,
+    TResult extends QueryRunResult<
+      OutputSchemaInput<TOutputSchema>,
+      IsPaged<TPagedOption>
+    >,
     TOutputSchema extends OutputSchema = OutputSchema,
-  >(
-    options: PagedQueryOptions<
-      TContext,
-      TInput,
-      TParsedInput,
-      TResult,
-      TOutputSchema
-    >
-  ): Defined<
-    (input: TInput & Partial<PageInput>) => Promise<ActionValue<TResult>>,
-    QueryDefinition<
-      TContext,
-      TInput & Partial<PageInput>,
-      TParsedInput & PageInput,
-      TResult
-    > & { readonly paged: PageLimits }
-  >
-  // `paged?: undefined`, or TypeScript's first, stricter pass over the
-  // overloads picks this one for `paged: BOUNDS` with `BOUNDS` declared
-  // `as const`, which lacks `PageOptions`' other keys, and `run` loses
-  // `limit` and `offset`.
-  <
-    TInput,
-    TParsedInput,
-    TResult extends RunResultFor<OutputSchemaInput<TOutputSchema>>,
-    TOutputSchema extends OutputSchema = OutputSchema,
+    TPagedOption extends true | PageOptions | undefined = undefined,
   >(
     options: QueryOptions<
       TContext,
       TInput,
       TParsedInput,
       TResult,
-      TOutputSchema
-    > & {
-      readonly paged?: undefined
-    }
-  ): Defined<
-    (input: TInput) => Promise<ActionValue<TResult>>,
-    QueryDefinition<TContext, TInput, TParsedInput, TResult>
-  >
+      TOutputSchema,
+      TPagedOption
+    >
+  ): IsPaged<TPagedOption> extends true
+    ? DefinedPagedQuery<TContext, TInput, TParsedInput, TResult>
+    : DefinedQuery<TContext, TInput, TParsedInput, TResult>
 }
 
 // The tool name rules of MCP and of the model APIs, intersected.
@@ -443,14 +533,17 @@ function createRunner<
 type AnySchema = ActionSchema<unknown, unknown> &
   FormActionSchema<unknown, unknown>
 
+// The options only defineQuery takes.
+interface QueryOnlyOptions {
+  outputSchema?: OutputSchema
+  paged?: true | PageOptions
+}
+
 type AnyOptions<TContext extends ActionContext<unknown>> = Omit<
   ActionOptions<TContext, unknown, unknown, unknown>,
   "schema"
-> & {
-  outputSchema?: OutputSchema
-  paged?: true | PageOptions
-  schema: AnySchema
-}
+> &
+  QueryOnlyOptions & { schema: AnySchema }
 
 type AnyHandler<TContext extends ActionContext<unknown>> = ActionHandler<
   TContext,
@@ -464,8 +557,18 @@ type Runner<TContext extends ActionContext<unknown>> = (
   getContext: () => TContext | Promise<TContext>
 ) => Promise<unknown>
 
-// A query's options as the definition keeps them. A paged one's schema,
-// description and outputSchema gain the page.
+// `run` with its page's `hasMore` turned `false` past `maxOffset`, whoever
+// built the page.
+const withMaxOffsetStop =
+  <TContext extends ActionContext<unknown>>(
+    run: AnyHandler<TContext>,
+    limits: PageLimits
+  ): AnyHandler<TContext> =>
+  async (db, input, context) =>
+    stopAtMaxOffset(await run(db, input, context), input as PageInput, limits)
+
+// A query's options as the definition keeps them, with a paged query's page
+// added to its schema, description, `outputSchema` and `run`.
 function prepareQueryOptions<TContext extends ActionContext<unknown>>({
   outputSchema,
   paged: pagedOption,
@@ -478,7 +581,9 @@ function prepareQueryOptions<TContext extends ActionContext<unknown>>({
   return {
     options: {
       ...options,
-      description: `${options.description} ${describePage(paged)}`,
+      // `defineQuery`'s types make a paged query's schema a Zod object.
+      description: `${options.description} ${describePage(options.schema as ZodObject, paged)}`,
+      run: withMaxOffsetStop(options.run, paged),
       schema: withPageSchema(options.name, options.schema, paged) as AnySchema,
     },
     outputSchema: outputSchema && pagedOutputSchemaOf(outputSchema),

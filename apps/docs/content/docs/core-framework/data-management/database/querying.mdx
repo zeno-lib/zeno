@@ -441,12 +441,51 @@ export const renamePostAction = defineAction({
   it), and adds them to the JSON Schema a tool list shows. A bad `limit` or
   `offset` fails with a `ZodError` that names it, as the rest of the input
   does. The schema's own checks run on the whole input, so a `.refine()` sees
-  `limit` and `offset` too. The JSON Schema is built only for a tool list, so a schema it can't
-  express (a `Date`) still works on a screen. `run` receives them with the rest
-  of the input and must resolve to a `Page`, such as
-  [`findPage`](#paging-a-list)'s, and the description gains a sentence on
-  `items`, `total`, `hasMore` and how to ask for the next page.
-  `definition.paged` holds the bounds.
+  `limit` and `offset` too. The JSON Schema is built only for a tool list, so a
+  schema it can't express (a `Date`) still works on a screen. `run` receives them with the rest of the
+  input and must resolve to a `Page`, such as [`findPage`](#paging-a-list)'s,
+  and the description gains a few sentences on `items`, `total`, `hasMore`,
+  how to ask for the next page, and the largest offset.
+  The query answers `hasMore: false` once the next page's offset,
+  `offset + limit`, would pass `maxOffset`, whatever `run` resolved to, so a
+  screen or a model that pages while `hasMore` is true never sends an offset
+  the schema refuses. `total` still counts every match, so a table that
+  numbers its pages from `total` must stop by itself at the last page
+  `maxOffset` allows,
+  which starts at `Math.floor(maxOffset / limit) * limit`, while one that
+  pages on `hasMore` alone needs no rule of its own. The description tells a
+  model to narrow the query's other arguments where they filter the rows, and
+  start again at offset 0, to reach the rest, or, on a query with no arguments
+  of its own, that the rest can't be reached. `definition.paged` holds the
+  bounds.
+  - A helper that builds paged queries takes `PagedQueryOptions`, whose `paged`
+    is `true | PageOptions`, or takes `paged` itself, typed the same way:
+
+    ```typescript
+    const definePostsList = (paged: true | PageOptions) =>
+      defineQuery({
+        name: "list_posts",
+        description: "List posts.",
+        schema: z.object({}),
+        paged,
+        run: (db, page) =>
+          findPage(db.query.posts, page, {
+            orderBy: { id: "desc" },
+            rows: (ids) =>
+              db.query.posts.findMany({ where: { id: { in: ids } } }),
+          }),
+      })
+    ```
+
+    TypeScript can't tell whether a `paged` typed by a type parameter is set,
+    so a helper generic over the bounds fails with an error that names
+    `PagedKey` but gives no reason. In a helper generic over the schema,
+    it can't tell whether the schema holds `limit` or `offset` either, so a
+    schema that does throws when the query is defined.
+  - A paged query's type arguments, written out, need `paged`'s type after
+    `OutputSchema`, since its default leaves a query unpaged: `true`, or
+    `PageOptions` for bounds, as in
+    `defineQuery<Input, ParsedInput, Page<Row>, OutputSchema, PageOptions>({ … })`.
 - `outputSchema`, on a query, is what it answers an agent. See
   [What a query answers](#what-a-query-answers).
 - The positional forms keep working, and carry no definition.
@@ -512,8 +551,9 @@ export const getPostQuery = defineQuery({
   built, not in your editor.
 - **TypeScript can't tell string formats apart**, so it lets a `Date` stand
   for any string, and a format that refuses it fails every call. Match a date's
-  schema to what its column reads, or every call fails: a `Date` answers its full ISO date-time, and a `date()` column
-  reads `2026-12-14`, which is `z.iso.date()`.
+  schema to what its column reads, or every call fails: a `Date` answers its
+  full ISO date-time, and a `date()` column reads `2026-12-14`, which is
+  `z.iso.date()`.
   [`timestamps({ mode: "string" })`](/docs/core-framework/data-management/database/tables#columns)
   reads Postgres's own text, such as `2026-12-13 09:57:11.717207+00`, which
   `z.iso.datetime()` refuses: describe it as `z.string()`, or read it as a
@@ -767,7 +807,8 @@ gets an empty set; use `onConflictDoNothing` there.
 
 `findPage(builder, { limit, offset }, { where, orderBy, rows })` reads one page
 of a relational query and says how many rows match in all. It resolves to a
-`Page`: `{ items, total, hasMore }`.
+`Page`: `{ items, total, hasMore }`. Leave `where` out, or `undefined`, to page
+every row.
 
 ```typescript
 import { findPage, mapPage } from "@zeno-lib/db/query"
@@ -799,6 +840,9 @@ const titles = mapPage(page, ({ author, title }) => `${title} (${author.name})`)
 - The table needs an `id` column; `rows` receives the ids typed as that column.
 - `total` counts every match on any page. A page past the last row has no row
   to carry the count, so it takes a third statement.
+- `hasMore` says whether rows follow the page. `findPage` doesn't know a
+  query's `maxOffset`, so a paged query turns `hasMore` to `false` itself once
+  the next page would start past it.
 - `mapPage(page, toItem)` maps the items and keeps `total` and `hasMore`.
 
 ### Syncing a parent's rows
