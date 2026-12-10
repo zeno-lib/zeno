@@ -185,9 +185,11 @@ the app the user asked from, and the link lands back on it.
 ### Several apps on one Supabase project
 
 Each app mounts the same routes (`/verify`, `/confirm`, …) at its root and leaves `appBaseUrl`
-unset, so each sends its own origin. If you set `appBaseUrl`, make it the sign-in page's own origin:
-the flows mark the requesting browser with cookies on the page's host, and a link that lands on
-another host finds neither the mark nor `next`. Then list every app:
+unset, so each sends its own origin. An app under a Next `basePath` sets `appBaseUrl` to its origin
+plus that path (`https://example.com/app`), since the page's origin alone lacks it. Keep
+`appBaseUrl` on the sign-in page's own host: the flows mark the requesting browser with cookies on
+that host, and a link that lands on another host finds neither the mark nor `next`. Then list every
+app:
 
 ```txt title="Authentication › URL Configuration › Redirect URLs"
 https://admin.example.com
