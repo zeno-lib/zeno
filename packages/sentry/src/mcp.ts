@@ -12,11 +12,11 @@ type McpCaller = {
 }
 
 /**
- * A Postgres SQLSTATE: a class of a digit and a character, or `F0`, `HV`, `P0`
- * or `XX`, then three digits or capitals. Errno codes (`EPIPE`, `E2BIG`) start
- * with an `E`, which no class does.
+ * Five digits or capitals, with a digit, which also takes a custom code a
+ * function raises (`P0001`, `PT402`). Errno codes (`EPIPE`, `E2BIG`) start with
+ * an `E`, which no Postgres class does.
  */
-const SQLSTATE = /^(?:\d[\dA-Z]|F0|HV|P0|XX)[\dA-Z]{3}$/u
+const SQLSTATE = /^(?!E)(?=.*\d)[\dA-Z]{5}$/u
 
 const REMOVED_MESSAGE = "(removed: an /mcp error can hold client data)"
 
@@ -100,10 +100,10 @@ type StreamedSpan = Parameters<NonNullable<SentryOptions["beforeSendSpan"]>>[0]
 const BODY_ATTRIBUTE = "http.request.body."
 
 /**
- * A URL whose path ends in `/mcp`, with or without a trailing slash, a query
- * or a fragment.
+ * A URL whose path ends in `/mcp`, with or without a trailing slash. The path
+ * stops at the first `?` or `#`, so `/sign-in?next=/mcp` is not the route.
  */
-const MCP_URL = /\/mcp\/?(?:[?#]|$)/u
+const MCP_URL = /^[^?#]*\/mcp\/?(?:[?#]|$)/u
 
 const isMcpUrl = (url: unknown) => typeof url === "string" && MCP_URL.test(url)
 

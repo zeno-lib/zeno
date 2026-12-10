@@ -27,7 +27,7 @@ export type SharedOptionsConfig = {
    * Defaults to `["code"]`, the PKCE auth code on sign-in links, which no SDK
    * snippet matches. Passing a list replaces the default.
    */
-  deniedQueryParams?: string[]
+  deniedQueryParams?: readonly string[]
 }
 
 /**
@@ -46,14 +46,14 @@ const NETWORK_FAILURE =
  * The headers `sharedOptions` sends by default. Spread it to add one:
  * `sharedOptions({ allowedHeaders: [...DEFAULT_ALLOWED_HEADERS, "x-request-id"] })`.
  */
-export const DEFAULT_ALLOWED_HEADERS: readonly string[] = [
+export const DEFAULT_ALLOWED_HEADERS: readonly string[] = Object.freeze([
   "accept",
   "content-type",
   "mcp-protocol-version",
   "next-action",
   "user-agent",
   "x-vercel-id",
-]
+])
 
 /**
  * Options every runtime (browser, Node.js, edge) shares. Spread them first in
@@ -75,14 +75,14 @@ export function sharedOptions({
       // An AI tool's inputs and results are user data, and the SDK records them
       // by default, for every `McpServer` it instruments on its own too.
       genAI: { inputs: false, outputs: false },
-      // A copy, so a config that edits its list leaves the next call's alone.
+      // Copies, so a config that edits a list leaves the caller's alone.
       httpHeaders: { allow: [...allowedHeaders] },
       mcp: { inputs: false, outputs: false },
       // The SDK filters local variables by name, but production server bundles
       // are minified, so a secret held in a local would go out under a mangled
       // name.
       stackFrameVariables: false,
-      urlQueryParams: { deny: deniedQueryParams },
+      urlQueryParams: { deny: [...deniedQueryParams] },
       // No IP address or location for anyone. `setUser` still names the user.
       userInfo: false,
     },

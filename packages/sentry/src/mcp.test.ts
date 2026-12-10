@@ -80,7 +80,11 @@ describe("monitorMcpServer", () => {
 describe("mcpSentryOptions", () => {
   // Thrown before `monitorMcpServer` runs, while the route checks the token.
   it.each([
-    ["its URL", toolError({ url: "https://app.example.com/mcp/" })],
+    ["its URL", toolError({ url: "https://app.example.com/mcp" })],
+    [
+      "its URL with a trailing slash",
+      toolError({ url: "https://app.example.com/mcp/?session=1" }),
+    ],
     [
       "the path Next.js reports",
       { ...toolError(), contexts: { nextjs: { request_path: "/mcp" } } },
@@ -93,12 +97,24 @@ describe("mcpSentryOptions", () => {
     expect(scrubbed.tags).toMatchObject({ sqlstate: "42501" })
   })
 
-  it("leaves another route's error alone", () => {
-    const event = toolError({ url: "https://app.example.com/mcp-servers" })
+  it.each([
+    "https://app.example.com/mcp-servers",
+    "https://app.example.com/sign-in?next=/mcp",
+  ])("leaves another route's error alone: %s", (url) => {
+    const event = toolError({ url })
 
     expect(JSON.stringify(beforeSend(event, queryError("23505")))).toContain(
       SECRET
     )
+  })
+
+  // A function's `RAISE` carries its own code, which is still the database's.
+  it.each(["P0001", "PT402"])("tags the raised SQLSTATE %s", (code) => {
+    const event = toolError({ url: "https://app.example.com/mcp" })
+
+    expect(beforeSend(event, queryError(code)).tags).toMatchObject({
+      sqlstate: code,
+    })
   })
 
   // An errno code is no SQLSTATE: a system error is not a database error.

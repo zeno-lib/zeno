@@ -121,8 +121,8 @@ It takes:
 | Option | Type | What it does |
 |---|---|---|
 | `enabled?` | `boolean` | Whether this runtime sends events. Defaults to `process.env.NEXT_PUBLIC_ENVIRONMENT === "production"`. |
-| `allowedHeaders?` | `string[]` | Headers whose value is sent. Defaults to `DEFAULT_ALLOWED_HEADERS`: `accept`, `content-type`, `mcp-protocol-version`, `next-action`, `user-agent` and `x-vercel-id`. Passing a list replaces the default: `[...DEFAULT_ALLOWED_HEADERS, "x-request-id"]` adds one. |
-| `deniedQueryParams?` | `string[]` | Query params whose value is replaced with `[Filtered]`. Defaults to `["code"]`. Passing a list replaces the default. |
+| `allowedHeaders?` | `readonly string[]` | Headers whose value is sent. Defaults to `DEFAULT_ALLOWED_HEADERS`: `accept`, `content-type`, `mcp-protocol-version`, `next-action`, `user-agent` and `x-vercel-id`. Passing a list replaces the default: `[...DEFAULT_ALLOWED_HEADERS, "x-request-id"]` adds one. |
+| `deniedQueryParams?` | `readonly string[]` | Query params whose value is replaced with `[Filtered]`. Defaults to `["code"]`. Passing a list replaces the default. |
 
 A key set after the spread wins:
 
@@ -256,8 +256,8 @@ Sentry.init({
 
 Its `beforeSendSpan` drops the request body Sentry copies onto the route's spans: spans are
 streamed, so no event processor sees them. Its `beforeSend` scrubs an error the route throws
-before `setup` runs, while it checks the token. Both find the route by a URL whose path ends in
-`/mcp`, with or without a trailing slash. With your own `beforeSend`, call
+before `setup` runs, while it checks the token. Both find the route by a URL whose path, without
+its query, ends in `/mcp`, with or without a trailing slash. With your own `beforeSend`, call
 `mcpSentryOptions.beforeSend` in it.
 
 <Callout type="warn">
