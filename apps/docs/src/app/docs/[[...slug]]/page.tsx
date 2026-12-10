@@ -28,7 +28,7 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
     notFound()
   }
 
-  const MDX = page.data.body
+  const { body: MDX, toc } = await page.data.load()
   const gitConfig = {
     branch: "main",
     repo: "repo",
@@ -36,7 +36,7 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
   }
 
   return (
-    <DocsPage full={page.data.full} toc={page.data.toc}>
+    <DocsPage full={page.data.full} toc={toc}>
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription className="mb-0">
         {page.data.description}

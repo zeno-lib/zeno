@@ -30,7 +30,7 @@ In the project, you can see:
 
 ### Fumadocs MDX
 
-A `source.config.ts` config file has been included, you can customise different options like frontmatter schema.
+The docs collection, with its frontmatter schema, is defined in `src/lib/source.tsx` with the [Macro API](https://fumadocs.dev/docs/mdx/macro).
 
 Read the [Introduction](https://fumadocs.dev/docs/mdx) for further details.
 

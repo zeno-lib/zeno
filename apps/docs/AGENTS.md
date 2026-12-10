@@ -5,10 +5,12 @@ each with a `meta.json`.
 
 ## Build and content rules
 
-- **Run `pnpm types:check`, never plain `tsc`.** It chains `next typegen && fumadocs-mdx && tsc
-  --noEmit`, in that order, because `next typegen` can leave `.source` empty. Errors about missing
-  `.source` or `.next/types` modules mean a skipped or reordered step.
-- **Never commit `.source/`.** `fumadocs-mdx` regenerates it, including on every `pnpm install`.
+- **Run `pnpm types:check`, never plain `tsc`.** It runs `next typegen` first. Errors about missing
+  `.next/types` modules mean a skipped step.
+- **The docs collection is defined in `src/lib/source.tsx`** with Fumadocs MDX's Macro API, which
+  compiles it at build time: keep `dir` a string literal.
+- **Page content loads on demand.** Read `body` and `toc` from `await page.data.load()`;
+  `page.data` holds only the frontmatter.
 - **Read content through `src/lib/source.tsx`**, never from `content/docs/` directly, or search and
   the LLM routes break.
 - **`meta.json` is authoritative.** A `pages` array that disagrees with the file names silently drops

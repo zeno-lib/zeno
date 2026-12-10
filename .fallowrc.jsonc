@@ -12,6 +12,9 @@
     // Listed so that Turbo builds the docs app before the e2e tests run.
     "@zeno-lib/docs"
   ],
+  // fallow's fumadocs plugin reads the content `dir` from `source.config.ts`, which Fumadocs MDX 16
+  // replaced with the Macro API's `defineDocs` in `src/lib/source.tsx`.
+  "entry": ["apps/docs/content/**/*.mdx"],
   // `next typegen` reads this app's routes by path; only `tsc` checks it.
   "supportEntry": ["packages/authentication/test/typed-routes/app/**"],
   "ignoreExports": [
