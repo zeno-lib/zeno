@@ -80,7 +80,7 @@ describe("monitorMcpServer", () => {
 describe("mcpSentryOptions", () => {
   // Thrown before `monitorMcpServer` runs, while the route checks the token.
   it.each([
-    ["its URL", toolError({ url: "https://app.example.com/mcp" })],
+    ["its URL", toolError({ url: "https://app.example.com/mcp/" })],
     [
       "the path Next.js reports",
       { ...toolError(), contexts: { nextjs: { request_path: "/mcp" } } },
@@ -102,10 +102,10 @@ describe("mcpSentryOptions", () => {
   })
 
   // An errno code is no SQLSTATE: a system error is not a database error.
-  it("tags no SQLSTATE for an errno code", () => {
+  it.each(["EPIPE", "E2BIG"])("tags no SQLSTATE for errno %s", (code) => {
     const event = toolError({ url: "https://app.example.com/mcp" })
 
-    expect(beforeSend(event, queryError("EPIPE")).tags).not.toHaveProperty(
+    expect(beforeSend(event, queryError(code)).tags).not.toHaveProperty(
       "sqlstate"
     )
   })

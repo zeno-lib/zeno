@@ -26,7 +26,7 @@ Everything else is Sentry's own setup, which this page links to rather than wrap
 pnpm add @zeno-lib/sentry @sentry/nextjs
 ```
 
-It needs `@sentry/nextjs` 11 or later.
+It needs `@sentry/nextjs` 11.9 or later.
 
 ## Setup
 
@@ -121,7 +121,7 @@ It takes:
 | Option | Type | What it does |
 |---|---|---|
 | `enabled?` | `boolean` | Whether this runtime sends events. Defaults to `process.env.NEXT_PUBLIC_ENVIRONMENT === "production"`. |
-| `allowedHeaders?` | `string[]` | Headers whose value is sent. Defaults to `accept`, `content-type`, `mcp-protocol-version`, `next-action`, `user-agent` and `x-vercel-id`. Passing a list replaces the default. |
+| `allowedHeaders?` | `string[]` | Headers whose value is sent. Defaults to `DEFAULT_ALLOWED_HEADERS`: `accept`, `content-type`, `mcp-protocol-version`, `next-action`, `user-agent` and `x-vercel-id`. Passing a list replaces the default: `[...DEFAULT_ALLOWED_HEADERS, "x-request-id"]` adds one. |
 | `deniedQueryParams?` | `string[]` | Query params whose value is replaced with `[Filtered]`. Defaults to `["code"]`. Passing a list replaces the default. |
 
 A key set after the spread wins:
@@ -257,7 +257,13 @@ Sentry.init({
 Its `beforeSendSpan` drops the request body Sentry copies onto the route's spans: spans are
 streamed, so no event processor sees them. Its `beforeSend` scrubs an error the route throws
 before `setup` runs, while it checks the token. Both find the route by a URL whose path ends in
-`/mcp`. With your own `beforeSend`, call `mcpSentryOptions.beforeSend` in it.
+`/mcp`, with or without a trailing slash. With your own `beforeSend`, call
+`mcpSentryOptions.beforeSend` in it.
+
+<Callout type="warn">
+`beforeSendSpan` only runs with the default streamed trace lifecycle. With
+`traceLifecycle: "static"`, the SDK ignores it and the route's spans keep the request body.
+</Callout>
 
 ## Getting past ad-blockers
 

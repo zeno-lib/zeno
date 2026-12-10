@@ -10,9 +10,10 @@ export type SharedOptionsConfig = {
    * contains an entry, ignoring case. Defaults to `accept`, `content-type`,
    * `mcp-protocol-version`, `next-action`, `user-agent` and `x-vercel-id`: the
    * rest carry addresses (`x-forwarded-for`, `x-real-ip`, `x-vercel-ip-*`),
-   * cookies and tokens. Passing a list replaces the default.
+   * cookies and tokens. Passing a list replaces the default: spread
+   * `DEFAULT_ALLOWED_HEADERS` to add to it.
    */
-  allowedHeaders?: string[]
+  allowedHeaders?: readonly string[]
   /**
    * Whether this runtime sends events to Sentry. Defaults to
    * `process.env.NEXT_PUBLIC_ENVIRONMENT === "production"`, so development,
@@ -41,7 +42,11 @@ export type SharedOptionsConfig = {
 const NETWORK_FAILURE =
   /^(?:TypeError: )?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.|The network connection was lost\.|The Internet connection appears to be offline\.)(?: \(.+\))?$/u
 
-const DEFAULT_ALLOWED_HEADERS = [
+/**
+ * The headers `sharedOptions` sends by default. Spread it to add one:
+ * `sharedOptions({ allowedHeaders: [...DEFAULT_ALLOWED_HEADERS, "x-request-id"] })`.
+ */
+export const DEFAULT_ALLOWED_HEADERS: readonly string[] = [
   "accept",
   "content-type",
   "mcp-protocol-version",
@@ -70,7 +75,8 @@ export function sharedOptions({
       // An AI tool's inputs and results are user data, and the SDK records them
       // by default, for every `McpServer` it instruments on its own too.
       genAI: { inputs: false, outputs: false },
-      httpHeaders: { allow: allowedHeaders },
+      // A copy, so a config that edits its list leaves the next call's alone.
+      httpHeaders: { allow: [...allowedHeaders] },
       mcp: { inputs: false, outputs: false },
       // The SDK filters local variables by name, but production server bundles
       // are minified, so a secret held in a local would go out under a mangled
