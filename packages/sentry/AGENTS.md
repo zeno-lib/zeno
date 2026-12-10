@@ -15,5 +15,10 @@ is in [`monitoring/bug-tracking`](../../apps/docs/content/docs/production/monito
 - **Keep `@sentry/*` in tsdown's `deps.neverBundle`.** The app must resolve the SDK build for each
   runtime. A bundled copy pins one build, and when its version differs from the app's it keeps its
   own scopes, so the `digest` tag would miss the app's events.
+- **Keep MCP and AI recording off in `sharedOptions`, not only in `monitorMcpServer`.** The SDK
+  instruments every `McpServer` on its own, so a server `monitorMcpServer` never wraps still records
+  tool inputs and results unless `dataCollection.mcp` and `genAI` say no.
+- **Scrub `/mcp` spans in `beforeSendSpan`.** Spans are streamed, so no event processor sees them,
+  and the request body Sentry copies onto them is the tool's input.
 - **Wrap only what `@sentry/nextjs` doesn't document.** The tunnel, Replay and `withSentryConfig`
   stay in the app's own configs, as the docs page shows.

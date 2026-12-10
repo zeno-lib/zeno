@@ -130,7 +130,9 @@ export const { GET, POST, DELETE } = createMcpRoute({
 - The route is stateless: each request gets a fresh MCP server. It answers the 2026-07-28 revision
   and the 2025-era `initialize` handshake clients fall back to.
 - `setup(server, context)` runs on each request's server after the tools are registered, to add a
-  resource or a tool of your own.
+  resource or a tool of your own. `monitorMcpServer` from `@zeno-lib/sentry/mcp` is one: it traces
+  the calls in Sentry without their input or result
+  ([Bug tracking](/docs/production/monitoring/bug-tracking#monitoring-an-mcp-route)).
 
 The metadata tells the client which authorization server issues tokens for this resource. Serve it
 at the RFC 9728 path with `@supabase/server` (`pnpm add @supabase/server`):

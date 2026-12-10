@@ -12,6 +12,9 @@
     // Listed so that Turbo builds the docs app before the e2e tests run.
     "@zeno-lib/docs"
   ],
+  // The docs content, which the app loads through `defineDocs` and fallow's fumadocs plugin can't
+  // find. Keep it in step with that call's `dir` in `apps/docs/src/lib/source.tsx`.
+  "entry": ["apps/docs/content/**/*.mdx"],
   // `next typegen` reads this app's routes by path; only `tsc` checks it.
   "supportEntry": ["packages/authentication/test/typed-routes/app/**"],
   "ignoreExports": [

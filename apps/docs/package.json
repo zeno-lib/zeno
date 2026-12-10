@@ -6,15 +6,14 @@
   "scripts": {
     "build": "next build",
     "dev": "next dev  -p 5002",
-    "postinstall": "fumadocs-mdx",
     "start": "next start",
-    "types:check": "next typegen && fumadocs-mdx && tsc --noEmit"
+    "types:check": "next typegen && tsc --noEmit"
   },
   "dependencies": {
     "@zeno-lib/forms": "workspace:*",
     "@zeno-lib/ui": "workspace:*",
     "fumadocs-core": "16.20.1",
-    "fumadocs-mdx": "15.6.6",
+    "fumadocs-mdx": "16.0.1",
     "fumadocs-ui": "16.20.1",
     "lucide-react": "^1.89.0",
     "next": "16.5.1",
