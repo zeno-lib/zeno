@@ -8,12 +8,14 @@
  */
 export const SIGN_IN_NEXT_COOKIE = "sign_in_next"
 
+const normalizeEmail = (email: string) => email.trim().toLowerCase()
+
 /**
  * The cookie's value: `next`, bound to the email the link went to, so a link
  * for another account opened in the same browser never follows it.
  */
 export const encodeSignInNext = (email: string, next: string) =>
-  JSON.stringify([email.trim().toLowerCase(), next])
+  JSON.stringify([normalizeEmail(email), next])
 
 /** The `next` of `value`, when it was kept for `email`. */
 export const decodeSignInNext = (
@@ -25,7 +27,7 @@ export const decodeSignInNext = (
   }
   try {
     const [owner, next] = JSON.parse(value) as unknown[]
-    return owner === email.toLowerCase() && typeof next === "string"
+    return owner === normalizeEmail(email) && typeof next === "string"
       ? next
       : null
   } catch {

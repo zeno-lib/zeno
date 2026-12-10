@@ -17,15 +17,18 @@ const defaultNexts: Record<EmailOtpType, string> = {
   signup: "/reset-password",
 }
 
-// The `next` kept for `email`, spent so a later link opened here doesn't follow it.
+// The `next` kept for `email`, spent so a later link opened here doesn't
+// follow it. A link for another account leaves it to its own.
 async function takeSignInNext(email: string | undefined) {
   const cookieStore = await cookies()
-  const value = cookieStore.get(SIGN_IN_NEXT_COOKIE)?.value
-  if (value === undefined) {
-    return null
+  const next = decodeSignInNext(
+    cookieStore.get(SIGN_IN_NEXT_COOKIE)?.value,
+    email
+  )
+  if (next !== null) {
+    cookieStore.delete(SIGN_IN_NEXT_COOKIE)
   }
-  cookieStore.delete(SIGN_IN_NEXT_COOKIE)
-  return decodeSignInNext(value, email)
+  return next
 }
 
 export async function getRoute(request: NextRequest) {

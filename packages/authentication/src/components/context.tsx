@@ -119,6 +119,12 @@ interface AuthAction {
 
 const TRAILING_SLASHES = /\/+$/u
 
+// A reset email sent, or one the per-address limit says went out moments ago.
+const announceResetSent = () => {
+  markSignInRequest()
+  toast.message("Please check your email for a password reset link.")
+}
+
 // Too many emails to one address, which only an address with an account reaches.
 const OVER_EMAIL_LIMIT = "over_email_send_rate_limit"
 
@@ -134,14 +140,10 @@ const getAuthActions = (
       if (error.code !== OVER_EMAIL_LIMIT) {
         return false
       }
-      markSignInRequest()
-      toast.message("Please check your email for a password reset link.")
+      announceResetSent()
       return true
     },
-    onSuccess: () => {
-      markSignInRequest()
-      toast.message("Please check your email for a password reset link.")
-    },
+    onSuccess: announceResetSent,
     request: ({ email, redirectTo }) =>
       supabase.auth.resetPasswordForEmail(email, { redirectTo }),
   },

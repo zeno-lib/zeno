@@ -161,6 +161,10 @@ describe("an email link", () => {
     expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
       "/"
     )
+    // Nor spends it: the link it was kept for still follows it.
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+      "/a"
+    )
   })
 
   it("refuses a next that leaves the app", async () => {

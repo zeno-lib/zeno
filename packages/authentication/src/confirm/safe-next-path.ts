@@ -1,9 +1,8 @@
 /**
  * `value` as a path on the app to send the user to after sign-in, or `null`
  * when it would leave the app. `origins` are the app's own: the first one
- * resolves a relative `value`, and an absolute one (what Supabase puts in an
- * email's `{{ .RedirectTo }}`) must be on one of them. It comes back as its
- * path. Another origin, `//host`, `/\host`, a path that normalizes to `//host`
+ * resolves a relative `value`, and an absolute one must be on one of them. It
+ * comes back as its path. Another origin, `//host`, `/\host`, a path that normalizes to `//host`
  * (`/.//host`) and `javascript:` all come back as `null`.
  */
 export function safeNextPath(
