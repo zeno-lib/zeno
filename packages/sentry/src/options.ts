@@ -5,6 +5,15 @@ export type SentryOptions = NonNullable<Parameters<typeof init>[0]>
 
 export type SharedOptionsConfig = {
   /**
+   * Request and response headers whose value is sent. Any other header keeps
+   * its name, and its value becomes `[Filtered]`. A header matches when it
+   * contains an entry, ignoring case. Defaults to `accept`, `content-type`,
+   * `mcp-protocol-version`, `next-action`, `user-agent` and `x-vercel-id`: the
+   * rest carry addresses (`x-forwarded-for`, `x-real-ip`, `x-vercel-ip-*`),
+   * cookies and tokens. Passing a list replaces the default.
+   */
+  allowedHeaders?: string[]
+  /**
    * Whether this runtime sends events to Sentry. Defaults to
    * `process.env.NEXT_PUBLIC_ENVIRONMENT === "production"`, so development,
    * test, CI and preview builds stay quiet. `NODE_ENV` can't tell them apart:
@@ -32,26 +41,44 @@ export type SharedOptionsConfig = {
 const NETWORK_FAILURE =
   /^(?:TypeError: )?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.|The network connection was lost\.|The Internet connection appears to be offline\.)(?: \(.+\))?$/u
 
+const DEFAULT_ALLOWED_HEADERS = [
+  "accept",
+  "content-type",
+  "mcp-protocol-version",
+  "next-action",
+  "user-agent",
+  "x-vercel-id",
+]
+
 /**
  * Options every runtime (browser, Node.js, edge) shares. Spread them first in
  * each `Sentry.init`, so a key set after the spread wins.
  *
- * `dataCollection` only keeps secrets out. Headers, cookies and query params
- * whose key contains a snippet such as `auth`, `token`, `session` or `key` are
- * always filtered by the SDK, whatever this says. Everything else is collected,
- * and denied key by key as it shows up in Sentry.
+ * `dataCollection` keeps secrets, addresses and AI payloads out. Headers,
+ * cookies and query params whose key contains a snippet such as `auth`,
+ * `token`, `session` or `key` are always filtered by the SDK, whatever this
+ * says. Other request data is collected, and denied key by key as it shows up
+ * in Sentry.
  */
 export function sharedOptions({
+  allowedHeaders = DEFAULT_ALLOWED_HEADERS,
   deniedQueryParams = ["code"],
   enabled = process.env.NEXT_PUBLIC_ENVIRONMENT === "production",
 }: SharedOptionsConfig = {}) {
   return {
     dataCollection: {
+      // An AI tool's inputs and results are user data, and the SDK records them
+      // by default, for every `McpServer` it instruments on its own too.
+      genAI: { inputs: false, outputs: false },
+      httpHeaders: { allow: allowedHeaders },
+      mcp: { inputs: false, outputs: false },
       // The SDK filters local variables by name, but production server bundles
       // are minified, so a secret held in a local would go out under a mangled
       // name.
       stackFrameVariables: false,
       urlQueryParams: { deny: deniedQueryParams },
+      // No IP address or location for anyone. `setUser` still names the user.
+      userInfo: false,
     },
     enabled,
     // Only a browser `fetch` fails with these words. On the server they could

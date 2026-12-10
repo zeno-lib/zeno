@@ -12,6 +12,11 @@
       "import": "./dist/before-send.mjs",
       "default": "./dist/before-send.mjs"
     },
+    "./mcp": {
+      "types": "./dist/mcp.d.mts",
+      "import": "./dist/mcp.mjs",
+      "default": "./dist/mcp.mjs"
+    },
     "./options": {
       "types": "./dist/options.d.mts",
       "import": "./dist/options.mjs",

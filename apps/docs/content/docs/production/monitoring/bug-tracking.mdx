@@ -8,13 +8,15 @@ icon: Bug
 [Sentry](https://sentry.io) configs: browser, Node.js and edge. It adds three things to
 `@sentry/nextjs`:
 
-- **Shared options** that keep secrets out of events and drop browser network failures no code
-  change can fix.
+- **Shared options** that keep secrets, IP addresses and AI payloads out of events, and drop
+  browser network failures no code change can fix.
 - **A `digest` tag on both sides of a server error.** Next.js hands the browser a redacted copy of a
   server error, with a `digest` in place of the message. Tagging both events with it lets one search
   find the server event, which has the stack trace, and the browser event, which has the replay.
 - **A `beforeSend` for the browser** that groups those copies, so each server error doesn't open a
   second issue.
+- **MCP monitoring** for an [MCP route](/docs/core-framework/ai/mcp-server): each tool call
+  traced, and its errors sent without the user data they can hold.
 
 Everything else is Sentry's own setup, which this page links to rather than wraps.
 
@@ -106,6 +108,9 @@ Without `NEXT_PUBLIC_ENVIRONMENT` or `enabled`, nothing is reported, in producti
 | Option | Value | Why |
 |---|---|---|
 | `enabled` | `config.enabled` | See [Turning it on](#turning-it-on). |
+| `dataCollection.httpHeaders` | `{ allow: config.allowedHeaders }` | Sends the value of listed headers only. The rest carry IP addresses, cookies and tokens. |
+| `dataCollection.userInfo` | `false` | No IP address or location for anyone. `Sentry.setUser` still names the user. |
+| `dataCollection.genAI`, `dataCollection.mcp` | `{ inputs: false, outputs: false }` | An AI tool's inputs and results are user data, and the SDK records them by default. |
 | `dataCollection.stackFrameVariables` | `false` | The SDK filters local variables by name, but production server bundles are minified, so a secret held in a local goes out under a mangled name. |
 | `dataCollection.urlQueryParams` | `{ deny: config.deniedQueryParams }` | Filters query params the SDK's own list misses. |
 | `ignoreErrors` | browser network failures, in the browser only | See [Network failures](#network-failures). |
@@ -116,6 +121,7 @@ It takes:
 | Option | Type | What it does |
 |---|---|---|
 | `enabled?` | `boolean` | Whether this runtime sends events. Defaults to `process.env.NEXT_PUBLIC_ENVIRONMENT === "production"`. |
+| `allowedHeaders?` | `string[]` | Headers whose value is sent. Defaults to `accept`, `content-type`, `mcp-protocol-version`, `next-action`, `user-agent` and `x-vercel-id`. Passing a list replaces the default. |
 | `deniedQueryParams?` | `string[]` | Query params whose value is replaced with `[Filtered]`. Defaults to `["code"]`. Passing a list replaces the default. |
 
 A key set after the spread wins:
@@ -125,23 +131,32 @@ const shared = sharedOptions()
 
 Sentry.init({
   ...shared,
-  // Spread the shared value too, or the deny lists above are lost.
+  // Spread the shared value too, or the lists above are lost.
   dataCollection: { ...shared.dataCollection, cookies: { deny: ["cart"] } },
   tracesSampleRate: 0.2,
 })
 ```
 
-### Secrets
+### What stays out
 
 In v11, the SDK
-[collects everything by default](https://docs.sentry.io/platforms/javascript/guides/nextjs/migration/v10-to-v11/),
+[collects everything by default](https://docs.sentry.io/platforms/javascript/guides/nextjs/data-management/data-collected/),
 and always filters header, cookie and query values whose key contains a snippet such as `auth`,
-`token`, `secret`, `session`, `password` or `key`. So for request data, the shared options only add
-what that list misses: the PKCE auth `code` on sign-in links. Everything else stays on; deny it key
-by key as it shows up in Sentry.
+`token`, `secret`, `session`, `password` or `key`. The shared options add:
 
-A deny entry matches any key that contains it, ignoring case, so `code` also filters `postcode`. If
-you pass your own `deniedQueryParams` and sign in with PKCE, keep `code` in the list.
+- **Headers by allowlist.** A header not in `allowedHeaders` keeps its name, and its value becomes
+  `[Filtered]`. The others carry the visitor's address (`x-forwarded-for`, `x-real-ip`,
+  `x-vercel-ip-*` with its city and coordinates), cookies and tokens.
+- **No IP address.** `userInfo: false` stops the SDK from filling `user.ip_address` and the location
+  Sentry infers from it.
+- **No AI payloads.** The SDK records the inputs and results of AI calls and MCP tool calls by
+  default, and instruments every MCP server on its own.
+- **The PKCE auth `code`** on sign-in links, which no SDK snippet matches.
+
+Cookies and the other query params stay on; deny them key by key as they show up in Sentry. An
+allow or deny entry matches any key that contains it, ignoring case, so `code` also filters
+`postcode` and `accept` also allows `accept-language`. If you pass your own `deniedQueryParams` and
+sign in with PKCE, keep `code` in the list.
 
 ### Network failures
 
@@ -193,6 +208,56 @@ Sentry.init({
   },
 })
 ```
+
+## Monitoring an MCP route
+
+Sentry's
+[MCP monitoring](https://docs.sentry.io/platforms/javascript/guides/nextjs/mcp-monitoring/) traces
+each tool call of an [MCP route](/docs/core-framework/ai/mcp-server) and reports a tool that throws.
+An MCP route's errors can hold user data: a failed query's message carries its parameters, a tool's
+can quote stored data, and the request body is the tool's input. `@zeno-lib/sentry/mcp` keeps it
+all out.
+
+Pass `monitorMcpServer` as the route's `setup`:
+
+```typescript title="app/mcp/route.ts"
+import { createMcpRoute } from "@zeno-lib/ai/mcp"
+import { monitorMcpServer } from "@zeno-lib/sentry/mcp"
+
+export const { GET, POST, DELETE } = createMcpRoute({
+  // ...
+  setup: monitorMcpServer,
+})
+```
+
+On each request, it:
+
+- turns off recording of the tool's input and result for the server;
+- replaces every exception message of the request's error events, drops the request body, a thrown
+  object's fields and console breadcrumbs;
+- tags each error with the tool that threw (`mcp.tool`) and, for a database error, its SQLSTATE
+  (`sqlstate`), taken from the error or one of its causes;
+- tags the request's errors and spans with the OAuth client (`mcp.client_id`), and names the user
+  by id only.
+
+Spread `mcpSentryOptions` into the Node.js config, after the shared options:
+
+```typescript title="sentry.server.config.ts"
+import { mcpSentryOptions } from "@zeno-lib/sentry/mcp"
+import { sharedOptions } from "@zeno-lib/sentry/options"
+import * as Sentry from "@sentry/nextjs"
+
+Sentry.init({
+  ...sharedOptions(),
+  ...mcpSentryOptions,
+  dsn: "https://<key>@o<orgId>.ingest.sentry.io/<projectId>",
+})
+```
+
+Its `beforeSendSpan` drops the request body Sentry copies onto the route's spans: spans are
+streamed, so no event processor sees them. Its `beforeSend` scrubs an error the route throws
+before `setup` runs, while it checks the token. Both find the route by a URL whose path ends in
+`/mcp`. With your own `beforeSend`, call `mcpSentryOptions.beforeSend` in it.
 
 ## Getting past ad-blockers
 

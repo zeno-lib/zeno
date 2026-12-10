@@ -9,6 +9,7 @@ export default defineConfig({
   dts: true,
   entry: {
     "before-send": "src/before-send.ts",
+    mcp: "src/mcp.ts",
     options: "src/options.ts",
     "request-error": "src/request-error.ts",
   },

@@ -22,7 +22,7 @@ it and the root.** How to use each package is documented for users in the docs a
   - [`db/`](packages/db/AGENTS.md): `@zeno-lib/db`, Drizzle clients, schema helpers, the config preset and RLS
   - [`ai/`](packages/ai/AGENTS.md): `@zeno-lib/ai`, definitions as AI SDK tools and an MCP endpoint
   - [`url-state/`](packages/url-state/AGENTS.md): `@zeno-lib/url-state`, nuqs query states that local storage remembers, and list parsers
-  - [`sentry/`](packages/sentry/AGENTS.md): `@zeno-lib/sentry`, the Sentry options, `beforeSend` and `onRequestError` a Next.js app shares
+  - [`sentry/`](packages/sentry/AGENTS.md): `@zeno-lib/sentry`, the Sentry options, `beforeSend`, `onRequestError` and MCP route monitoring a Next.js app shares
   - [`e2e/`](packages/e2e/AGENTS.md): `@zeno-lib/e2e`, the Playwright preset, dependency verifier and API sign-in
   - [`test/`](packages/test/AGENTS.md): `@zeno-lib/test`, the Vitest presets and the Supabase RLS test harness
   - [`fallow/`](packages/fallow/AGENTS.md): `@zeno-lib/fallow`, the fallow preset
