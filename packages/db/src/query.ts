@@ -821,7 +821,7 @@ export type FindPageOptions<
   orderBy: FindManyConfig<TBuilder>["orderBy"]
   /** Reads the page's rows in full, in any order, by their ids. */
   rows: (ids: PageRowId<TBuilder>[]) => PromiseLike<TRow[]>
-  /** Which rows the list holds. */
+  /** Which rows the list holds; every row when left out or `undefined`. */
   where?: FindManyConfig<TBuilder>["where"]
 }
 
@@ -855,7 +855,8 @@ export async function findPage<
       },
       ...page,
       orderBy,
-      where,
+      // Drizzle refuses a `where` that is `undefined`.
+      ...(where === undefined ? {} : { where }),
     }) as Promise<{ id: PageRowId<TBuilder>; pageTotal: number }[]>
   const ids = await readIds({ limit, offset })
   const counted =

@@ -17,14 +17,12 @@ export interface Page<TItem> {
   readonly total: number
 }
 
-/** The bounds of a paged query's `limit` and `offset`. */
+/** The bounds of a paged query's `limit`. */
 export interface PageOptions {
   /** The `limit` when the caller sends none. 20 by default, or `maxLimit` when lower. */
   readonly defaultLimit?: number
   /** The largest `limit` the schema accepts. 50 by default. */
   readonly maxLimit?: number
-  /** The largest `offset` the schema accepts. 10,000 by default. */
-  readonly maxOffset?: number
 }
 
 export type PageLimits = Required<PageOptions>
@@ -32,30 +30,23 @@ export type PageLimits = Required<PageOptions>
 const DEFAULT_PAGE_LIMITS: PageLimits = {
   defaultLimit: 20,
   maxLimit: 50,
-  maxOffset: 10_000,
 }
 
 /** `paged: true` or `paged: { … }` as the limits it stands for. */
 export const toPageLimits = (paged: true | PageOptions): PageLimits => {
   const options = paged === true ? {} : paged
   const maxLimit = options.maxLimit ?? DEFAULT_PAGE_LIMITS.maxLimit
-  const limits = {
-    defaultLimit:
-      options.defaultLimit ??
-      Math.min(DEFAULT_PAGE_LIMITS.defaultLimit, maxLimit),
-    maxLimit,
-    maxOffset: options.maxOffset ?? DEFAULT_PAGE_LIMITS.maxOffset,
-  }
-  const { defaultLimit, maxOffset } = limits
+  const defaultLimit =
+    options.defaultLimit ?? Math.min(DEFAULT_PAGE_LIMITS.defaultLimit, maxLimit)
+  const limits = { defaultLimit, maxLimit }
   if (
     !(
       isIntegerBetween(defaultLimit, 1, maxLimit) &&
-      isIntegerBetween(maxLimit, 1, Number.MAX_SAFE_INTEGER) &&
-      isIntegerBetween(maxOffset, 0, Number.MAX_SAFE_INTEGER)
+      isIntegerBetween(maxLimit, 1, Number.MAX_SAFE_INTEGER)
     )
   ) {
     throw new RangeError(
-      `paged needs whole numbers with 1 ≤ defaultLimit ≤ maxLimit and maxOffset ≥ 0, got ${JSON.stringify(limits)}`
+      `paged needs whole numbers with 1 ≤ defaultLimit ≤ maxLimit, got ${JSON.stringify(limits)}`
     )
   }
   return limits
