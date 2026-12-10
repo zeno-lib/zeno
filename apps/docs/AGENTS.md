@@ -7,8 +7,8 @@ each with a `meta.json`.
 
 - **Run `pnpm types:check`, never plain `tsc`.** It runs `next typegen` first. Errors about missing
   `.next/types` modules mean a skipped step.
-- **The docs collection is defined in `src/lib/source.tsx`** with Fumadocs MDX's Macro API, which
-  compiles it at build time: keep `dir` a string literal.
+- **Keep the `dir` of `defineDocs` a string literal**, since the Macro API reads it at build time,
+  and move the `entry` glob in the root `.fallowrc.jsonc` with it, or fallow flags every page.
 - **Page content loads on demand.** Read `body` and `toc` from `await page.data.load()`;
   `page.data` holds only the frontmatter.
 - **Read content through `src/lib/source.tsx`**, never from `content/docs/` directly, or search and

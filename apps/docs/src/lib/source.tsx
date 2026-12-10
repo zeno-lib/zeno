@@ -15,6 +15,8 @@ import { z } from "zod"
 const docs = defineDocs({
   dir: "content/docs",
   docs: {
+    // `getLLMText` reads `getText("processed")`, which needs it.
+    postprocess: { includeProcessedMarkdown: true },
     schema: pageSchema.extend({
       status: z.enum(["new", "in progress", "todo", "to check"]).optional(),
     }),
