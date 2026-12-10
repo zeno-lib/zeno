@@ -98,13 +98,13 @@ When several apps share the locales and messages, the shared package exports the
 }
 ```
 
-Each app then loads the declaration with a reference in its own `i18n-env.d.ts`, as the file's first line, since TypeScript reads a triple-slash directive only above the first statement:
+Each app then loads the declaration from its own `i18n-env.d.ts`, with a reference above any import or other statement, below which TypeScript ignores it:
 
 ```typescript title="i18n-env.d.ts"
 /// <reference types="@yourorg/i18n/types.d.ts" />
 ```
 
-Keep it out of the `tsconfig.json` `types`. That list replaces the one in the [TypeScript preset](/docs/foundation/getting-started/typescript) the app extends, so it would have to repeat `"node"` and follow every later change to the preset. An app that adds its own messages declares its own `AppConfig` in `i18n-env.d.ts`, from its own reference locale's messages, in place of the reference line.
+Keep it out of the `tsconfig.json` `types`. That list replaces the one in the [TypeScript preset](/docs/foundation/getting-started/typescript) the app extends, so it would have to repeat `"node"` and follow every later change to the preset. An app with a bundle of its own, rather than the shared one, declares its own `AppConfig` in `i18n-env.d.ts` in place of the reference line, with `Messages` from its own reference locale's file and `Locale` from the shared routing.
 
 Each app imports messages with the `.json` extension (`@yourorg/i18n/messages/${locale}.json`), which the `exports` pattern needs. Routing extras that only one app needs, such as a domain per locale, stay in that app's `i18n/routing.ts`, built on the shared `locales`.
 
