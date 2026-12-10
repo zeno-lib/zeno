@@ -98,7 +98,15 @@ When several apps share the locales and messages, the shared package exports the
 }
 ```
 
-Each app then loads the declaration through its `tsconfig.json`, `"types": ["@yourorg/i18n/types.d.ts"]`, and imports messages with the `.json` extension (`@yourorg/i18n/messages/${locale}.json`), which the `exports` pattern needs. An app that adds its own messages declares its own `AppConfig` instead, from its own reference file. Routing extras that only one app needs, such as a domain per locale, stay in that app's `i18n/routing.ts`, built on the shared `locales`.
+Each app then loads the declaration from its own `i18n-env.d.ts`:
+
+```typescript title="i18n-env.d.ts"
+/// <reference types="@yourorg/i18n/types.d.ts" />
+```
+
+Don't list it in the `tsconfig.json` `types` instead. That list replaces the preset's `["node"]`, and if the entry is later dropped to get Node's types back, `t()` accepts any key and nothing fails.
+
+Each app imports messages with the `.json` extension (`@yourorg/i18n/messages/${locale}.json`), which the `exports` pattern needs. An app that adds its own messages declares its own `AppConfig` instead, from its own reference file. Routing extras that only one app needs, such as a domain per locale, stay in that app's `i18n/routing.ts`, built on the shared `locales`.
 
 ## Message structure
 
