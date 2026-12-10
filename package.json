@@ -24,18 +24,18 @@
     "version-packages": "changeset version"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@changesets/changelog-git": "^1.0.1",
     "@changesets/cli": "^3.1.0",
     "@typescript/typescript6": "^6.0.2",
     "@zeno-lib/fallow": "workspace:*",
     "fallow": "3.55.0",
     "tsx": "^4.23.15",
-    "turbo": "2.11.13",
+    "turbo": "2.11.14",
     "typescript": "7.0.2",
     "ultracite": "8.3.2"
   },
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.28.0",
   "engines": {
     "node": "24.x"
   }

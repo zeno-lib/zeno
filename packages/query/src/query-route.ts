@@ -33,7 +33,6 @@ export function createQueryRoute(queries: QueryMap): {
   POST: (request: Request) => Promise<Response>
 } {
   return {
-    // biome-ignore lint/correctness/noComponentHookFactories: a Next.js route handler named by its HTTP method, not a component
     POST: async (request) => {
       const query = findQuery(queries, queryName(request))
       if (!query) {
