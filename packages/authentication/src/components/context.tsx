@@ -14,7 +14,7 @@ import {
 } from "react"
 import { toast } from "sonner"
 import { safeNextPath } from "../confirm/safe-next-path"
-import { rememberSignInRequest } from "./sign-in-request"
+import { markSignInRequest, rememberSignInNext } from "./sign-in-request"
 
 // Helper function to safely get origin
 const getBaseUrl = () => {
@@ -89,7 +89,8 @@ interface AuthFields {
   code: string
   email: string
   password: string
-  // The app's own origin, where the email links back to.
+  // The app's base URL, with no trailing slash: the email's `{{ .RedirectTo }}`,
+  // which the template follows with `/verify?…`.
   redirectTo: string
 }
 
@@ -113,8 +114,16 @@ interface AuthAction {
     fields: AuthFields,
     effects: AuthEffects
   ) => boolean
-  onSuccess?: (effects: AuthEffects) => void
+  onSuccess?: (effects: AuthEffects, fields: AuthFields) => void
   request: (fields: AuthFields) => Promise<{ error: AuthError | null }>
+}
+
+const TRAILING_SLASHES = /\/+$/u
+
+// A reset email sent, or one the per-address limit says went out moments ago.
+const announceResetSent = () => {
+  markSignInRequest()
+  toast.message("Please check your email for a password reset link.")
 }
 
 // Too many emails to one address, which only an address with an account reaches.
@@ -132,13 +141,10 @@ const getAuthActions = (
       if (error.code !== OVER_EMAIL_LIMIT) {
         return false
       }
-      toast.message("Please check your email for a password reset link.")
+      announceResetSent()
       return true
     },
-    onSuccess: () => {
-      rememberSignInRequest()
-      toast.message("Please check your email for a password reset link.")
-    },
+    onSuccess: announceResetSent,
     request: ({ email, redirectTo }) =>
       supabase.auth.resetPasswordForEmail(email, { redirectTo }),
   },
@@ -155,13 +161,14 @@ const getAuthActions = (
     // an account, so the flow goes on as if the link were sent, unless the
     // app's `onMagicLinkRefused` asks to stay on the form. The per-address
     // email limit only an account can reach gets the same answer: a link was
-    // sent moments ago.
+    // sent moments ago, and it keeps the `next` it was sent with.
     onError: (
       error,
       { email },
       { navigate, onMagicLinkRefused, setRefusedEmail }
     ) => {
       if (error.code === OVER_EMAIL_LIMIT) {
+        markSignInRequest()
         navigate("/email-sent")
         return true
       }
@@ -175,23 +182,18 @@ const getAuthActions = (
       }
       return true
     },
-    onSuccess: ({ navigate }) => {
-      rememberSignInRequest()
+    onSuccess: ({ navigate }, { email }) => {
+      // `next` stays in this browser: the link itself is built on the bare
+      // `redirectTo`, and `confirm` follows the cookie.
+      markSignInRequest()
+      rememberSignInNext(email, getNextPath())
       navigate("/email-sent")
     },
-    request: ({ email, redirectTo }) => {
-      // The email's `{{ .RedirectTo }}`, which the template passes on as `next`.
-      const next = getNextPath()
-      return supabase.auth.signInWithOtp({
+    request: ({ email, redirectTo }) =>
+      supabase.auth.signInWithOtp({
         email,
-        options: {
-          emailRedirectTo: next
-            ? new URL(next, redirectTo).toString()
-            : redirectTo,
-          shouldCreateUser: false,
-        },
-      })
-    },
+        options: { emailRedirectTo: redirectTo, shouldCreateUser: false },
+      }),
   },
   "sign-in-password": {
     onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
@@ -200,9 +202,10 @@ const getAuthActions = (
   },
   // The code from a magic link email, typed on `/verify` in a browser that did
   // not ask for the link. No `token_hash` is involved, so nothing secret lands
-  // in the browser history.
+  // in the browser history. The `next` the request kept stays in the browser
+  // that asked, so this one goes to `/`.
   verify: {
-    onSuccess: ({ navigate }) => navigate(getNextPath() ?? "/"),
+    onSuccess: ({ navigate }) => navigate("/"),
     request: ({ code, email }) =>
       supabase.auth.verifyOtp({ email, token: code, type: "email" }),
   },
@@ -221,13 +224,20 @@ async function runAction(
 ): Promise<void> {
   const { error } = await action.request(fields)
   if (!error) {
-    action.onSuccess?.(effects)
+    action.onSuccess?.(effects, fields)
   } else if (!action.onError?.(error, fields, effects)) {
     toast.error(error.message)
   }
 }
 
 interface AuthProviderProps {
+  /**
+   * The app's base URL, such as `https://app.example.com`: where Auth sends
+   * the user back, and the email's `{{ .RedirectTo }}`. Defaults to this
+   * page's origin. List it in Auth's Redirect URLs. Keep it on this page's
+   * host: the cookies that mark this browser live there, and a link that lands
+   * elsewhere finds neither.
+   */
   appBaseUrl?: string
   children: ReactNode
   /**
@@ -262,7 +272,10 @@ export const AuthProvider = ({
     [router]
   )
   const actions = useMemo(() => getAuthActions(supabase), [supabase])
-  const redirectTo = appBaseUrl || getBaseUrl()
+  const baseUrl = appBaseUrl || getBaseUrl()
+  // The email links' base: without a trailing slash, since the templates
+  // append `/verify`. OAuth resolves its callback against `baseUrl` as given.
+  const redirectTo = baseUrl.replace(TRAILING_SLASHES, "")
 
   const handleSubmit = useCallback(
     (view: AuthView) => async (event: React.FormEvent<HTMLFormElement>) => {
@@ -293,7 +306,7 @@ export const AuthProvider = ({
   const isLoading = loading || isNavigating
   const value = useMemo(
     () => ({
-      baseUrl: redirectTo,
+      baseUrl,
       code,
       email,
       handleSubmit,
@@ -306,12 +319,12 @@ export const AuthProvider = ({
       supabase,
     }),
     [
+      baseUrl,
       code,
       email,
       handleSubmit,
       isLoading,
       password,
-      redirectTo,
       refusedEmail,
       supabase,
     ]

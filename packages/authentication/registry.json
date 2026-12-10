@@ -29,6 +29,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/confirm/sign-in-next.ts",
+          "target": "@components/auth/confirm/sign-in-next.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/layout.tsx",
           "target": "@components/auth/layout.tsx",
           "type": "registry:component"
@@ -99,6 +104,11 @@
         {
           "path": "src/confirm/safe-next-path.ts",
           "target": "@components/auth/confirm/safe-next-path.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/confirm/sign-in-next.ts",
+          "target": "@components/auth/confirm/sign-in-next.ts",
           "type": "registry:component"
         },
         {
@@ -252,6 +262,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/confirm/sign-in-next.ts",
+          "target": "@components/auth/confirm/sign-in-next.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/recover-password/index.tsx",
           "target": "@components/auth/recover-password/index.tsx",
           "type": "registry:component"
@@ -310,6 +325,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/confirm/sign-in-next.ts",
+          "target": "@components/auth/confirm/sign-in-next.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/reset-password/index.tsx",
           "target": "@components/auth/reset-password/index.tsx",
           "type": "registry:component"
@@ -365,6 +385,11 @@
         {
           "path": "src/confirm/safe-next-path.ts",
           "target": "@components/auth/confirm/safe-next-path.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/confirm/sign-in-next.ts",
+          "target": "@components/auth/confirm/sign-in-next.ts",
           "type": "registry:component"
         },
         {
@@ -463,6 +488,11 @@
           "type": "registry:component"
         },
         {
+          "path": "src/confirm/sign-in-next.ts",
+          "target": "@components/auth/confirm/sign-in-next.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "src/sign-up/index.tsx",
           "target": "@components/auth/sign-up/index.tsx",
           "type": "registry:component"
@@ -518,6 +548,11 @@
         {
           "path": "src/confirm/safe-next-path.ts",
           "target": "@components/auth/confirm/safe-next-path.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "src/confirm/sign-in-next.ts",
+          "target": "@components/auth/confirm/sign-in-next.ts",
           "type": "registry:component"
         },
         {

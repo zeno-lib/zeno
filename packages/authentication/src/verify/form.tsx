@@ -16,6 +16,7 @@ export type VerifyErrorReporter = (
 
 // The link types whose email carries a code, and the view that checks it.
 const CODE_VIEWS: Partial<Record<string, AuthView>> = {
+  email: "verify",
   magiclink: "verify",
   recovery: "verify-recovery",
 }
@@ -104,7 +105,6 @@ function ConfirmButton({
 
   const token_hash = searchParams.get("token_hash")
   const type = searchParams.get("type")
-  const next = searchParams.get("next")
 
   const handleRedirect = useCallback(() => {
     if (redirecting.current) {
@@ -113,10 +113,8 @@ function ConfirmButton({
     redirecting.current = true
     setLoading(true)
     if (token_hash && type) {
+      // `confirm` finds `next` in the cookie the sign-in request left here.
       const params = new URLSearchParams({ token_hash, type })
-      if (next) {
-        params.set("next", next)
-      }
       router.replace(`/confirm?${params}`)
     } else {
       toast.error("Something went wrong", {
@@ -125,12 +123,12 @@ function ConfirmButton({
       Promise.resolve(
         onError?.(
           "Verify email redirect failed: missing token_hash or type query parameters",
-          { next, token_hash, type }
+          { token_hash, type }
         )
       ).catch(() => undefined)
       router.push("/sign-in")
     }
-  }, [token_hash, type, next, onError, router])
+  }, [token_hash, type, onError, router])
 
   // Never auto-redirect: a prefetching scanner would use up the token.
   // useEffect(() => {
