@@ -186,8 +186,12 @@ describe("an email link", () => {
     expect(await confirm(`${origin}/confirm?token_hash=h&type=recovery`)).toBe(
       "/reset-password"
     )
-    // `email` is also the Confirm signup template's type.
-    expect(await confirm(`${origin}/confirm?token_hash=h&type=email`)).toBe("/")
+    // A sign-in request with too many emails sent no new link, so the one
+    // pending keeps its next.
+    signInWithOtp.mockResolvedValueOnce({
+      error: { code: "over_email_send_rate_limit", message: "limit" },
+    })
+    await request("sign-in-magic-link", "/sign-in")
     // A reset request sends no magic link, so the pending one keeps its next.
     await request("recover-password", "/recover-password")
     // A failed link doesn't spend it either.
@@ -195,7 +199,8 @@ describe("an email link", () => {
     expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
       "/error?error=expired"
     )
-    expect(await confirm(`${origin}/confirm?token_hash=h&type=magiclink`)).toBe(
+    // `email` is what Supabase's own templates now call a magic link.
+    expect(await confirm(`${origin}/confirm?token_hash=h&type=email`)).toBe(
       "/a"
     )
     // A new magic link from a page without next goes to the default.

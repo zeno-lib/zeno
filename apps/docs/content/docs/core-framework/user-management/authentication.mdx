@@ -165,8 +165,7 @@ Point the Magic Link and Reset Password email templates at `/verify` on `{{ .Red
 
 The flows always pass Auth the app's bare base URL as the link's redirect: `AuthProvider`'s
 `appBaseUrl`, or the page's origin, with no trailing slash. So `{{ .RedirectTo }}` is the origin of
-the app the user asked from, and the link lands back on it. Keep `type=magiclink` in the Magic Link
-template: `confirm` follows `next` for that type only, since `type=email` is also Confirm signup's.
+the app the user asked from, and the link lands back on it.
 
 - **Add each app's base URL to the project's Redirect URLs, exactly**, such as
   `https://app.example.com`. A pattern like `https://app.example.com/**` doesn't match the bare

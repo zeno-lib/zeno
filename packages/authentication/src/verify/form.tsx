@@ -16,6 +16,7 @@ export type VerifyErrorReporter = (
 
 // The link types whose email carries a code, and the view that checks it.
 const CODE_VIEWS: Partial<Record<string, AuthView>> = {
+  email: "verify",
   magiclink: "verify",
   recovery: "verify-recovery",
 }

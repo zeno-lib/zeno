@@ -17,6 +17,8 @@ const defaultNexts: Record<EmailOtpType, string> = {
   signup: "/reset-password",
 }
 
+const SIGN_IN_TYPES = new Set<EmailOtpType>(["email", "magiclink"])
+
 // The `next` kept for `email`, spent so a later link opened here doesn't
 // follow it. A link for another account leaves it to its own.
 async function takeSignInNext(email: string | undefined) {
@@ -47,11 +49,13 @@ export async function getRoute(request: NextRequest) {
       // redirect the user to an error page with some instructions
       redirect(errorPath(error.message))
     }
-    // A magic link goes where the browser that asked for it was headed: the
-    // cookie the sign-in flow set, never a parameter of the link. A reset, an
-    // invite or a signup confirmation (`email`) keeps its own destination.
-    const requested =
-      type === "magiclink" ? await takeSignInNext(data.user?.email) : null
+    // A sign-in link (`magiclink`, or `email` as Supabase now names it) goes
+    // where the browser that asked for it was headed: the cookie the sign-in
+    // flow set for that account, never a parameter of the link. A reset or an
+    // invite keeps its own destination.
+    const requested = SIGN_IN_TYPES.has(type)
+      ? await takeSignInNext(data.user?.email)
+      : null
     // Only a path on this app: a `next` that leaves it would be an open
     // redirect, signed in.
     redirect(
