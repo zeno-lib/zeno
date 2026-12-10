@@ -1,6 +1,7 @@
 "use client"
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import type { Route } from "next"
 import { useRouter } from "next/navigation"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import {
@@ -100,7 +101,7 @@ interface AuthError {
 
 interface AuthEffects {
   /** Pushes `href` in a transition: the form stays loading until it settles. */
-  navigate: (href: string) => void
+  navigate: (href: Route) => void
   onMagicLinkRefused?: (email: string) => boolean | undefined
   setRefusedEmail: (email: string) => void
 }
@@ -267,7 +268,7 @@ export const AuthProvider = ({
   // is free again even when the navigation lands back on the same page.
   const [isNavigating, startTransition] = useTransition()
   const navigate = useCallback(
-    (href: string) => startTransition(() => router.push(href)),
+    (href: Route) => startTransition(() => router.push(href)),
     [router]
   )
   const actions = useMemo(() => getAuthActions(supabase), [supabase])

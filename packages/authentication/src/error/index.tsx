@@ -38,7 +38,7 @@ export async function ErrorContainer({
   }
 
   const signInHref = user?.email
-    ? `/sign-in?email=${encodeURIComponent(user.email)}`
+    ? (`/sign-in?email=${encodeURIComponent(user.email)}` as const)
     : "/sign-in"
 
   return (
