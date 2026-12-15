@@ -575,7 +575,7 @@ describe("the object form", () => {
 
 describe("a paged query", () => {
   const requestContext = { claims: { sub: "request-user" }, db: "request-db" }
-  // Strict, as a tool's schema is: it would refuse `limit` and `offset`.
+  // Strict, so a test fails if `paged` doesn't add `limit` and `offset` to it.
   const filters = z
     .object({ status: z.enum(["open", "done"]).optional() })
     .strict()
@@ -662,6 +662,57 @@ describe("a paged query", () => {
     expect(seen).toEqual([["limit", "offset", "tag"]])
   })
 
+  it("answers hasMore false once the next page would start past maxOffset, keeps run's own false, and names maxOffset in its description", async () => {
+    // More rows follow, as `findPage` says with 1,000 matching, unless the
+    // filter says otherwise.
+    const query = createDefineQuery(() => Promise.resolve(requestContext))({
+      description: "List rows.",
+      name: "list_rows",
+      paged: { maxLimit: 50, maxOffset: 100 },
+      run: (_db, { status }) => ({
+        hasMore: status !== "done",
+        items: [],
+        total: 1000,
+      }),
+      schema: filters,
+    })
+
+    // The next page starts at 100, the largest offset the query takes.
+    await expect(query({ limit: 50, offset: 50 })).resolves.toMatchObject({
+      hasMore: true,
+    })
+    await expect(
+      query.definition.invoke({ limit: 1, offset: 99 }, requestContext)
+    ).resolves.toMatchObject({ hasMore: true })
+    // It would start at 101, which the query refuses.
+    await expect(query({ limit: 50, offset: 51 })).resolves.toMatchObject({
+      hasMore: false,
+      total: 1000,
+    })
+    await expect(
+      query.definition.invoke({ limit: 1, offset: 100 }, requestContext)
+    ).resolves.toMatchObject({ hasMore: false, total: 1000 })
+    await expect(query({ offset: 101 })).rejects.toThrow("offset")
+    // A page with no more rows says so wherever it is.
+    await expect(
+      query({ limit: 50, offset: 0, status: "done" })
+    ).resolves.toMatchObject({ hasMore: false })
+    expect(query.definition.description).toContain("100")
+  })
+
+  it("tells a model to narrow its other arguments past maxOffset only when it has some, and that the rest can't be reached when it has none", () => {
+    const define = createDefineQuery(() => Promise.resolve(requestContext))
+    const filtered = definePaged(true).definition.description
+    const unfiltered = define({ ...pagedOptions, schema: z.object({}) })
+      .definition.description
+
+    expect(filtered).toContain(
+      "narrow the other arguments where they filter the rows, and start again at offset 0"
+    )
+    expect(unfiltered).not.toContain("narrow")
+    expect(unfiltered).toContain("can't be reached")
+  })
+
   it("describes limit and offset to a tool list", () => {
     const standard = definePaged({ maxLimit: 10 }).definition.schema[
       "~standard"
@@ -710,7 +761,7 @@ describe("a paged query", () => {
         ...options,
         paged: true,
         schema: z.object({ limit: z.number() }),
-      })
+      } as never)
     ).toThrow(
       `"list_rows": paged adds limit and offset to its schema, which can't hold them already`
     )
@@ -719,7 +770,7 @@ describe("a paged query", () => {
         ...options,
         paged: true,
         schema: z.object({ offset: z.number() }),
-      })
+      } as never)
     ).toThrow("paged adds limit and offset")
     expect(() =>
       define({

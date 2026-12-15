@@ -1,4 +1,4 @@
-// A paged query's schemas, built with Zod.
+// A paged query's schemas, built with Zod, and the words its description adds.
 import * as z from "zod"
 import type { ActionSchema, OutputSchema } from "./define-action.ts"
 import type { PageInput, PageLimits } from "./pages.ts"
@@ -69,10 +69,25 @@ export function withPageSchema<TInput, TParsedInput>(
   >
 }
 
+/**
+ * What a paged query's description says of its result and how to page. Past
+ * `maxOffset`, a model must narrow the query's own arguments, if it has any.
+ */
+export const describePage = (
+  schema: z.ZodObject,
+  { defaultLimit, maxLimit, maxOffset }: PageLimits
+) => {
+  const rest =
+    Object.keys(schema.shape).length > 0
+      ? ": to reach those, narrow the other arguments where they filter the rows, and start again at offset 0."
+      : ", and those can't be reached."
+  return `Returns items (${defaultLimit} by default, at most ${maxLimit}), total (how many rows match in all) and hasMore (whether a next page can be read). For the next page, call again with offset set to this offset plus limit. The offset goes up to ${maxOffset}, so hasMore is false once the next page would start past it, even if total counts more rows${rest}`
+}
+
 /** A paged query's `outputSchema`, with one item's schema in `items`. */
 export const pagedOutputSchemaOf = (item: OutputSchema): OutputSchema =>
   z.object({
-    hasMore: z.boolean().describe("Whether more rows follow this page"),
+    hasMore: z.boolean().describe("Whether a next page can be read"),
     items: z.array(item),
     total: z.int().min(0).describe("How many rows match in all"),
   })
