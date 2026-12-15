@@ -1,5 +1,5 @@
 import type { RequestContext } from "@zeno-lib/db/next"
-import { createRequestDb, UnauthenticatedError } from "@zeno-lib/db/next"
+import { createRequestDb, list, UnauthenticatedError } from "@zeno-lib/db/next"
 import { z } from "zod"
 
 // Real definitions from `@zeno-lib/db`. Nothing here touches `db`, and
@@ -151,6 +151,30 @@ export const getViews = defineQuery({
   outputSchema: z.object({ views: z.string().pipe(z.coerce.number()) }),
   run: () => ({ views: "12" }),
   schema: z.object({}),
+})
+
+// A query with `defaultFields`, with a list cut to its first row.
+export const getProperty = defineQuery({
+  defaultFields: ["address"],
+  description: "Read a property.",
+  name: "get_property",
+  outputSchema: z.object({
+    address: z.string(),
+    debts: list({ id: z.number(), lender: z.string() }, { limit: 1 }),
+    id: z.number(),
+  }),
+  run: (_db, { id }) => ({
+    address: "Bahnhofstrasse 1",
+    debts: {
+      items: [
+        { id: 1, lender: "UBS" },
+        { id: 2, lender: "ZKB" },
+      ],
+      total: 2,
+    },
+    id,
+  }),
+  schema: z.object({ id: z.number() }).strict(),
 })
 
 export const renamePost = defineAction({

@@ -2,6 +2,7 @@ import type { JwtPayload } from "@supabase/supabase-js"
 import { expectTypeOf, test } from "vitest"
 import { z } from "zod"
 import type { DrizzleClient } from "./clients.ts"
+import { requestDb } from "./fixtures.test-utils.ts"
 import type {
   ActionError,
   ActionResult,
@@ -16,16 +17,10 @@ import type {
   QueryOptions,
   RequestContext,
   RunResultFor,
+  Selection,
 } from "./next.ts"
-import { createRequestDb } from "./next.ts"
 
-const { defineAction, defineFormAction, defineQuery } = createRequestDb({
-  supabase: () => ({
-    auth: {
-      getClaims: () => Promise.resolve({ data: null, error: null }),
-    },
-  }),
-})
+const { defineAction, defineFormAction, defineQuery } = requestDb
 
 test("the action takes the schema's input and resolves to the handler's result", () => {
   const schema = z.object({ id: z.string().transform(Number) })
@@ -242,6 +237,33 @@ test("a helper that takes a paged query's schema as a type parameter type-checks
 
   expectTypeOf(query).toBeCallableWith({ limit: 5, status: "open" })
   expectTypeOf(query.definition.paged.maxLimit).toEqualTypeOf<number>()
+})
+
+test("a helper that takes the schema of a query with defaultFields as a type parameter type-checks", () => {
+  const Row = z.object({ id: z.number(), title: z.string() })
+  const defineRowQuery = <TSchema extends z.ZodObject>(
+    schema: TSchema,
+    read: (
+      input: z.output<TSchema> & { fields: Selection<typeof Row.shape> }
+    ) => { id: number; title?: string }
+  ) =>
+    defineQuery({
+      defaultFields: ["title"],
+      description: "Read a row.",
+      name: "get_row",
+      outputSchema: Row,
+      run: (_db, input) => read(input),
+      schema,
+    })
+  const query = defineRowQuery(
+    z.object({ id: z.number() }),
+    ({ fields, id }) => (fields.has("title") ? { id, title: "Draft" } : { id })
+  )
+
+  expectTypeOf(query({ id: 1 })).resolves.toEqualTypeOf<{
+    id: number
+    title: string
+  }>()
 })
 
 test("a helper that spreads a paged query's options type-checks, through PagedQueryOptions or QueryOptions", () => {

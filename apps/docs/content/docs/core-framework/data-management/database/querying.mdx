@@ -488,6 +488,8 @@ export const renamePostAction = defineAction({
     `defineQuery<Input, ParsedInput, Page<Row>, OutputSchema, PageOptions>({ … })`.
 - `outputSchema`, on a query, is what it answers an agent. See
   [What a query answers](#what-a-query-answers).
+- `defaultFields`, on a query, lets each caller pick the fields it answers. See
+  [Queries whose caller picks the fields](#queries-whose-caller-picks-the-fields).
 - The positional forms keep working, and carry no definition.
 
 The definition sits on its own key because a function's `name` is read-only. It
@@ -539,7 +541,9 @@ export const getPostQuery = defineQuery({
   with a `ToolOutputError` naming each field, instead of sending an agent what
   the schema says never comes back.
 - **Your screens get what `run` returns**, unchecked: the export and `invoke`
-  don't read `outputSchema`, only a tool list does.
+  don't read `outputSchema`, only a tool list does. A query with
+  [`defaultFields`](#queries-whose-caller-picks-the-fields) is the exception: it
+  answers only the fields asked for, on screens too.
 - **On a paged query, it describes one item.** `paged` puts it in the page's
   `items`, beside `total` and `hasMore`, as it adds `limit` and `offset` to
   the input.
@@ -585,6 +589,160 @@ export const getPostQuery = defineQuery({
 
 Writes take no `outputSchema`: over MCP, a write answers through the shared
 `apply_change` tool.
+
+### Queries whose caller picks the fields
+
+One query often serves several callers that each need something else: a list
+shows a property's address, its edit form needs the debts, and an agent asks
+for whatever the question needs. Declare every field the query can answer in
+its `outputSchema`, a Zod object, and add `defaultFields`, the fields it answers
+when the caller doesn't say. Each caller then names the fields it wants. The
+query adds `fields` (and on the export `rows`) to `schema`, which must be a Zod
+object without them:
+
+```typescript title="app/properties/queries.ts"
+import { list, record } from "@zeno-lib/db/next"
+import { sql } from "drizzle-orm"
+import { z } from "zod"
+import { debts, type properties } from "{project}-db/schema"
+import { defineQuery } from "{project}-db/server-db"
+
+// What a property's row can load besides its columns, each only when a caller
+// asks for the field that needs it.
+const propertyLoads = {
+  extras: {
+    // Counted in the statement that reads the debts, so the two agree.
+    debtCount: (property: typeof properties) =>
+      sql<number>`(select count(*)::int from ${debts} where ${debts.propertyId} = ${property.id})`,
+  },
+  with: {
+    debts: { columns: { id: true, lender: true, amount: true }, orderBy: { id: "asc" } },
+    investor: { columns: { id: true, name: true } },
+  },
+} as const
+
+export const getPropertyQuery = defineQuery({
+  name: "get_property",
+  description: "Read one property by its id. Returns null when the caller can't see it.",
+  schema: z.object({ id: z.number().int() }),
+  // `.nullable()`, since the query answers `null` for a property it can't see.
+  outputSchema: z
+    .object({
+      id: z.number(),
+      address: z.string(),
+      createdAt: z.iso.datetime(),
+      // A list answers its first 50 rows, unless you pass `{ limit }`.
+      debts: list({ id: z.number(), lender: z.string(), amount: z.number() }),
+      // A related record answers `null` when there is none.
+      investor: record({ id: z.number(), name: z.string() }),
+    })
+    .nullable(),
+  defaultFields: ["address"],
+  run: async (db, { id, fields }) => {
+    const debtList = fields.list("debts")
+    const investorRecord = fields.record("investor")
+    // The list's first rows, or every row when a screen asks for them:
+    // `limit` is `undefined` then.
+    const debtsLoad = debtList && { ...propertyLoads.with.debts, limit: debtList.limit }
+    const property = await db.query.properties.findFirst({
+      where: { id },
+      // `id`, and the columns of each field the caller asked for.
+      columns: fields.columns({ address: ["street", "city"], createdAt: "createdAt" }),
+      // Drizzle skips an extra or a relation set to `undefined`, but types the
+      // row as if each one named in the cast were loaded.
+      extras: {
+        debtCount: debtList ? propertyLoads.extras.debtCount : undefined,
+      } as typeof propertyLoads.extras,
+      with: {
+        debts: debtsLoad,
+        investor: investorRecord ? propertyLoads.with.investor : undefined,
+      } as typeof propertyLoads.with,
+    })
+    if (!property) return null
+
+    return {
+      id: property.id,
+      // So compute a field only when the caller asked for it.
+      ...(fields.has("address") ? { address: `${property.street}, ${property.city}` } : {}),
+      ...(fields.has("createdAt") ? { createdAt: property.createdAt } : {}),
+      ...(debtList ? { debts: { items: property.debts, total: property.debtCount } } : {}),
+      ...(investorRecord ? { investor: property.investor } : {}),
+    }
+  },
+})
+```
+
+```typescript
+await getPropertyQuery({ id: 7 })
+// { id: 7, address: "Bahnhofstrasse 1, Zürich" }
+
+await getPropertyQuery({ id: 7, fields: ["debts.lender", "investor"] })
+// {
+//   id: 7,
+//   debts: { items: [{ id: 1, lender: "UBS" }, { id: 2, lender: "ZKB" }], total: 2, hasMore: false },
+//   investor: { id: 9, name: "Ada" },
+// }
+```
+
+#### What a caller asks for
+
+- **A path names a field.** `"debts"` is every field of each debt and
+  `"debts.lender"` one of them. `"all"` asks for every field. Without
+  `fields`, or with `null` as a model sends it, the query answers its
+  `defaultFields`.
+- **Ids always come back**, at every level, so no path names one, and the
+  object, each list and each record need an `id` schema.
+- **A list answers its first rows** as `{ items, total, hasMore }`, where
+  `total` counts every row.
+- **A form whose save deletes the rows it isn't sent asks for every row** with
+  `rows: "all"`. Only the export takes `rows`, and only on a query that isn't
+  paged, since such a form edits one record. A tool leaves it to your schema,
+  which strips or refuses it, so a model never loads a whole list.
+- **The output's type follows `fields`.** TypeScript types the second call above
+  with `debts` and `investor` only, and refuses a path the query doesn't have.
+  When `fields` may hold one list or another, the output is either one, and a
+  list of paths built at run time makes every field but the ids optional.
+  [`callQuery`](/docs/core-framework/data-management/queries#queries-whose-caller-picks-the-fields)
+  narrows the same way.
+- **Each field has the type `run` gives it**, as on a plain query: `createdAt`
+  above stays a `Date` on a screen. A tool output is JSON, so an agent gets
+  its ISO string.
+
+#### What `run` must do
+
+- **Load only what was asked for.** `fields.columns(map)` is a Drizzle
+  `columns` with `id` and the columns each field asked for reads.
+  `fields.has(path)` says whether a path was asked for, and `fields.list(name)`
+  and `fields.record(name)` give a nested selection, or `undefined` when the
+  caller didn't ask for it.
+- **Compute a field only when `fields.has` names it.** Drizzle types a row as if
+  every column you named were loaded, so TypeScript doesn't catch a field built
+  from a column the caller didn't ask for.
+- **Resolve a list to `{ items, total }`, counted where its rows are read.**
+  Read the rows with `fields.list(name).limit`, which is `undefined` when
+  every row was asked for, and count them in the same statement, as the
+  example does with an extra. Zeno cuts `items` to the list's limit and adds
+  `hasMore`. When every row was asked for, a list holding fewer rows than its
+  `total` throws, so a count from a statement of its own fails the query when a
+  write lands between the two.
+- **Return every field asked for.** The output keeps only the ids and the fields
+  asked for, on screens too, and a field `run` left out throws with its path.
+  So a field is never `.optional()`: one that may have no value is
+  `.nullable()`, and `run` returns `null` for it.
+- **Return `null` only when `outputSchema` is `.nullable()`**, as on a plain
+  query. TypeScript refuses it otherwise.
+
+#### What an agent sees
+
+- **The tool's `outputSchema` is yours with every field but `id` optional**,
+  since a caller may not ask for it. Each field is checked with its own schema,
+  so [What a query answers](#what-a-query-answers) holds for each one, and a
+  field keeps what its `.describe()` says.
+- **The tool's input lists every path**, and the `fields` argument names the
+  defaults. A query with lists gains a sentence on each list's limit in its
+  description.
+- **With `paged`, `outputSchema` describes one item**, never `.nullable()`, and
+  each item of the page is picked the same way.
 
 ### Callers with a bearer token
 

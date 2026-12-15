@@ -12,6 +12,7 @@ import {
   getHiddenPost,
   getNullablePost,
   getPost,
+  getProperty,
   getPublishedOn,
   getViews,
   listPosts,
@@ -299,6 +300,41 @@ describe("createMcpRoute", () => {
         })
       }
     )
+
+    it("lists a query's fields without rows, and answers only the fields asked for", async () => {
+      const fieldsRoute = createMcpRoute({
+        getContext: getBearerContext,
+        name: "example",
+        resourceMetadataUrl: METADATA_URL,
+        tools: [getProperty],
+        version: "1.0.0",
+      })
+      const connected = await connect({ pin: "2026-07-28" }, fieldsRoute)
+
+      const [tool] = (await connected.listTools()).tools
+      const asked = await connected.callTool({
+        arguments: { fields: ["debts.lender"], id: 7 },
+        name: "get_property",
+      })
+      // Every row is for a screen's form: the query's own schema refuses it.
+      const everyRow = await connected.callTool({
+        arguments: { id: 7, rows: "all" },
+        name: "get_property",
+      })
+
+      expect(tool?.inputSchema.properties).toHaveProperty("fields")
+      expect(tool?.inputSchema.properties).not.toHaveProperty("rows")
+      expect(tool?.outputSchema).toMatchObject({
+        properties: { debts: { required: ["hasMore", "items", "total"] } },
+        required: ["id"],
+        type: "object",
+      })
+      expect(asked.structuredContent).toEqual({
+        debts: { hasMore: true, items: [{ id: 1, lender: "UBS" }], total: 2 },
+        id: 7,
+      })
+      expect(everyRow).toMatchObject({ isError: true })
+    })
   })
 
   it("answers a request without a valid token with a 401 that points at the metadata", async () => {

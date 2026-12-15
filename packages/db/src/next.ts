@@ -43,6 +43,8 @@ export type {
   ChangeValue,
   DefineAction,
   Defined,
+  DefinedFieldsQuery,
+  DefinedPagedFieldsQuery,
   DefinedPagedQuery,
   DefinedQuery,
   DefineFormAction,
@@ -50,16 +52,42 @@ export type {
   DefinitionOptions,
   DescribeChange,
   Described,
+  FieldsQueryDefinition,
+  FieldsRunInput,
   FormActionDefinition,
   FormActionOptions,
   FormActionSchema,
   OutputSchema,
   OutputSchemaInput,
+  PagedFieldsQueryDefinition,
   PagedQueryOptions,
   QueryDefinition,
   QueryOptions,
   RunResultFor,
 } from "./define-action.ts"
+export type {
+  AskedFields,
+  FieldsInput,
+  FieldsKey,
+  FieldsMarker,
+  FieldsOutput,
+  FieldsQueryExport,
+  OutputByFields,
+  PagedFieldsOutput,
+  PagedFieldsQueryExport,
+  PagedOutputByFields,
+} from "./fields/caller-types.ts"
+export type { RunList, RunRecord } from "./fields/output.ts"
+export type { ListSelection, Selection } from "./fields/selection.ts"
+export {
+  type FieldPath,
+  type FieldSchema,
+  type FieldShape,
+  type ListField,
+  list,
+  type RecordField,
+  record,
+} from "./fields/shape.ts"
 export type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
 
 /** The only part of a Supabase client the request context reads. */
