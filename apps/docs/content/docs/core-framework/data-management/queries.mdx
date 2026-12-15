@@ -72,7 +72,7 @@ readers announce the skeleton without an extra wrapper.
 ### Why the boundary waits for hydration
 
 A Server Function cannot run during the initial server render. React throws _"Server Functions
-cannot be called during initial render"_ there, and a [query route](#reads-through-a-query-route)
+cannot be called during initial render"_ there, and a [query route](#queries-through-a-query-route)
 has no URL to fetch from the server either. So a `useSuspenseQuery` whose `queryFn` calls one
 would render its error into the HTML, while the browser suspends instead. The mismatch makes React
 re-render the whole subtree on the client.
@@ -116,7 +116,7 @@ cache in both passes. Three rules keep that working:
   `QuerySuspense` in its subtree render on the server, so a query you left out runs its `queryFn`
   during the server render and fails there. A component the server does not render (an inactive
   tab, a closed dialog) doesn't count.
-- **Use `fetchQuery` for the read the page cannot render without.** `prefetchQuery` swallows
+- **Use `fetchQuery` for the query the page cannot render without.** `prefetchQuery` swallows
   failures, so a failed prefetch still sends the page, with an error card in the HTML that the
   browser then throws away. `fetchQuery` throws instead, so the page render fails.
 
@@ -130,11 +130,11 @@ To build the server `QueryClient` yourself (for example with shared `defaultOpti
 If you already have a dehydrated state from elsewhere, render `PrefetchedQueries` from
 `@zeno-lib/query/prefetched-queries` directly. It is TanStack's `HydrationBoundary` plus the flag.
 
-## Reads through a query route
+## Queries through a query route
 
 A `queryFn` that calls a Server Function is slow on a busy screen: the browser runs Server
-Functions one at a time, so the screen's queries wait for each other. Serve reads from a route
-instead, with [`defineQuery`](/docs/core-framework/data-management/database/querying#reads-through-a-query-route)
+Functions one at a time, so the screen's queries wait for each other. Serve queries from a route
+instead, with [`defineQuery`](/docs/core-framework/data-management/database/querying#queries-through-a-query-route)
 on the server and `createQueryRoute` mounting them:
 
 ```typescript title="app/api/queries/[query]/route.ts"
@@ -165,7 +165,7 @@ export const postsQueryOptions = (authorId: string) =>
 
 The name and the input are typed against the map, and the data comes back with the server
 function's return type. The name is the export's, also for a query built with
-[the object form](/docs/core-framework/data-management/database/querying#reads-and-actions-an-agent-can-call):
+[the object form](/docs/core-framework/data-management/database/querying#queries-and-actions-an-agent-can-call):
 its `name` is the tool name an agent sees, not the route's. Arguments and results travel through
 [`devalue`](https://github.com/sveltejs/devalue), so a `Date`, a `Map`, a `bigint` or an
 `undefined` property survives the trip. A failed call rejects with a `QueryRequestError` carrying

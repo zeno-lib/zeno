@@ -4,12 +4,16 @@ import {
 } from "@modelcontextprotocol/client"
 import { SessionRevokedError } from "@zeno-lib/db/next"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { z } from "zod"
 import { CARD_URI, PROPOSAL_META_KEY } from "./approval-protocol.ts"
 import {
   getBearerContext,
   getCheckedPost,
   getHiddenPost,
+  getNullablePost,
   getPost,
+  getPublishedOn,
+  getViews,
   listPosts,
   received,
   renamePost,
@@ -17,7 +21,12 @@ import {
   titles,
 } from "./fixtures.test-utils.ts"
 import type { McpToolCall, McpWrites, UsedProposal } from "./mcp.ts"
-import { createMcpRoute, ProposalRefusedError, ToolInputError } from "./mcp.ts"
+import {
+  createMcpRoute,
+  ProposalRefusedError,
+  ToolInputError,
+  ToolOutputError,
+} from "./mcp.ts"
 
 const METADATA_URL =
   "https://app.example.com/.well-known/oauth-protected-resource/mcp"
@@ -94,6 +103,8 @@ describe("createMcpRoute", () => {
     expect(result.content).toEqual([
       { text: '{"id":7,"title":"Draft"}', type: "text" },
     ])
+    // A query without an outputSchema still answers structured content.
+    expect(result.structuredContent).toEqual({ id: 7, title: "Draft" })
     expect(received).toEqual([{ id: 7 }])
   })
 
@@ -118,6 +129,176 @@ describe("createMcpRoute", () => {
       name: "list_posts",
     })
     expect(received).toMatchObject([{ offset: 0, status: "draft" }])
+  })
+
+  describe("outputSchema", () => {
+    const calls: McpToolCall[] = []
+    const outputSchemaRoute = createMcpRoute({
+      getContext: getBearerContext,
+      name: "example",
+      onToolCall: (call) => {
+        calls.push(call)
+      },
+      resourceMetadataUrl: METADATA_URL,
+      tools: [getNullablePost, getPublishedOn, getViews],
+      version: "1.0.0",
+    })
+
+    beforeEach(() => {
+      calls.length = 0
+    })
+
+    it("lists it, and answers only the keys it lists, as structuredContent and as text, and still gives onToolCall what the query returned", async () => {
+      const connected = await connect({ pin: "2026-07-28" }, outputSchemaRoute)
+
+      const { tools } = await connected.listTools()
+      const found = await connected.callTool({
+        arguments: { id: 7 },
+        name: "get_nullable_post",
+      })
+
+      expect(tools[0]?.outputSchema).toMatchObject({
+        anyOf: [
+          { properties: { id: {}, title: {} }, type: "object" },
+          { type: "null" },
+        ],
+      })
+      // `body` is not in the schema, so it never reaches the model.
+      expect(found.structuredContent).toEqual({ id: 7, title: "Draft" })
+      expect(found.content).toEqual([
+        { text: '{"id":7,"title":"Draft"}', type: "text" },
+      ])
+      // onToolCall still sees what the query returned.
+      expect(calls[0]).toMatchObject({
+        ok: true,
+        result: { body: "Long text" },
+      })
+    })
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }, null],
+      // The 2025 revision takes only an object: the SDK wraps the tool output.
+      ["the 2025 initialize fallback", "legacy", { result: null }],
+    ] as const)(
+      "answers null for a record the user can't see, over %s",
+      async (_, mode, structuredContent) => {
+        const connected = await connect(mode, outputSchemaRoute)
+
+        const result = await connected.callTool({
+          arguments: { id: 9 },
+          name: "get_nullable_post",
+        })
+
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual(structuredContent)
+        expect(result.content).toEqual([{ text: "null", type: "text" }])
+      }
+    )
+
+    it("fails a call whose tool output the schema refuses, and reports why", async () => {
+      const connected = await connect({ pin: "2026-07-28" }, outputSchemaRoute)
+
+      const result = await connected.callTool({
+        arguments: {},
+        name: "get_published_on",
+      })
+
+      expect(result).toMatchObject({
+        content: [{ text: expect.stringContaining("publishedOn: ") }],
+        isError: true,
+      })
+      expect(result.structuredContent).toBeUndefined()
+      const [call] = calls
+      expect(call?.ok === false && call.error).toBeInstanceOf(ToolOutputError)
+      expect(call?.ok === false && call.error).toMatchObject({
+        issues: [expect.objectContaining({ path: ["publishedOn"] })],
+      })
+    })
+
+    it("answers what the schema returns where the schema would refuse it as input", async () => {
+      const connected = await connect({ pin: "2026-07-28" }, outputSchemaRoute)
+
+      const result = await connected.callTool({
+        arguments: {},
+        name: "get_views",
+      })
+
+      // Given the query's own outputSchema, the MCP SDK would refuse the number
+      // its pipe returns.
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({ views: 12 })
+    })
+
+    // A route whose one query has `outputSchema` and answers `output`.
+    const routeWith = (outputSchema: z.ZodType, output?: unknown) =>
+      createMcpRoute({
+        getContext: getBearerContext,
+        name: "example",
+        resourceMetadataUrl: METADATA_URL,
+        tools: [
+          {
+            definition: {
+              ...getNullablePost.definition,
+              ...(output === undefined
+                ? {}
+                : { invoke: () => Promise.resolve(output) }),
+              outputSchema,
+            },
+          },
+        ],
+        version: "1.0.0",
+      })
+
+    it("lists an outputSchema given an id as that schema, since a client takes only an object at its root", async () => {
+      const Post = z
+        .object({ id: z.number(), title: z.string() })
+        .meta({ id: "Post" })
+      const connected = await connect({ pin: "2026-07-28" }, routeWith(Post))
+
+      const { tools } = await connected.listTools()
+      const result = await connected.callTool({
+        arguments: { id: 7 },
+        name: "get_nullable_post",
+      })
+
+      expect(tools[0]?.outputSchema).toMatchObject({
+        properties: { id: { type: "number" }, title: { type: "string" } },
+        type: "object",
+      })
+      expect(tools[0]?.outputSchema).not.toHaveProperty("$ref")
+      expect(result.structuredContent).toEqual({ id: 7, title: "Draft" })
+    })
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["the 2025 initialize fallback", "legacy"],
+    ] as const)(
+      "answers a client that listed the tools before a deploy added a key to the outputSchema, over %s",
+      async (_, mode) => {
+        const Post = z.object({ id: z.number(), title: z.string() })
+        let live = routeWith(Post)
+        const connected = await connect(mode, {
+          DELETE: (request) => live.DELETE(request),
+          GET: (request) => live.GET(request),
+          POST: (request) => live.POST(request),
+        })
+        await connected.listTools()
+
+        // The client checks each output against the list it fetched.
+        live = routeWith(Post.extend({ body: z.string() }))
+        const result = await connected.callTool({
+          arguments: { id: 7 },
+          name: "get_nullable_post",
+        })
+
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual({
+          body: "Long text",
+          id: 7,
+          title: "Draft",
+        })
+      }
+    )
   })
 
   it("answers a request without a valid token with a 401 that points at the metadata", async () => {
@@ -171,7 +352,9 @@ describe("createMcpRoute", () => {
         tools: [renamePost as never],
         version: "1.0.0",
       })
-    ).toThrow('"rename_post" writes, and this tool list serves reads only')
+    ).toThrow(
+      '"rename_post" is a write, and this tool list serves queries only'
+    )
   })
 
   describe("onToolCall", () => {
@@ -292,7 +475,7 @@ describe("createMcpRoute", () => {
       ["2026-07-28", { pin: "2026-07-28" }],
       ["the 2025 initialize fallback", "legacy"],
     ] as const)(
-      "leaves the answer unchanged when it throws, over %s, and passes the error to onError",
+      "leaves the output unchanged when it throws, over %s, and passes the error to onError",
       async (_, mode) => {
         const failure = new Error("audit log unreachable")
         const connected = await connect(
@@ -608,7 +791,7 @@ describe("createMcpRoute writes", () => {
   it.each([
     ["without writes", route],
     ["with writes its enabled refuses", writeRoute({ enabled: () => false })],
-  ])("serves reads alone %s", async (_, target) => {
+  ])("serves queries alone %s", async (_, target) => {
     const connected = await connect({ pin: "2026-07-28" }, target)
 
     const { tools } = await connected.listTools()
@@ -620,7 +803,7 @@ describe("createMcpRoute writes", () => {
 
   it.each([
     [{ secret: "too-short" }, "at least 32 characters"],
-    [{ tools: [getPost as never] }, '"get_post" reads: serve it in tools'],
+    [{ tools: [getPost as never] }, '"get_post" is a query: serve it in tools'],
   ])("refuses writes configured with %o", (writes, message) => {
     expect(() => writeRoute(writes)).toThrow(message)
   })

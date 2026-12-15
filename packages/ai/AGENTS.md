@@ -5,13 +5,14 @@ is in [`ai`](../../apps/docs/content/docs/core-framework/ai/index.mdx).
 
 ## Rules
 
-- **Never hand a library the definition's schema itself; use `toolSchema`.** AI SDK and the MCP SDK
-  both validate a tool's input and pass the **parsed output** on, and the tool is `invoke` or
-  `describe`, which parse again. A schema whose output is not valid input (a `transform` from string
-  to number) then fails. `toolSchema` validates and passes the raw input on. `createMcpRoute` keeps
-  the parsed input too, for `onToolCall`: `invoke` still takes the raw one, never `parsed`. Its
-  vendor must not be `zod`: AI SDK parses a Zod schema on its own path and would return the output.
-  `src/tools.test.ts` and `src/mcp.test.ts` cover it with such a schema.
+- **Never hand a library the definition's own schemas; use `toToolInputSchema` and
+  `toToolOutputSchema`.** AI SDK and the MCP SDK pass a schema's parsed output on, or check a tool
+  output again, and a schema whose output is not valid input (a `transform` from string to number)
+  then fails. `toToolInputSchema` passes the raw input on, and `invoke` always takes the raw one,
+  never `parsed`. Its vendor must not be `zod`, or AI SDK parses it on its own path.
+  `toToolOutputSchema` lets each tool output through, since `toToolOutput` checked it.
+- **A client checks each tool output against the tool list it fetched last**, so only a deploy that
+  adds a key is safe for it. Don't promise more; `mcp-server.mdx` says which deploys break it.
 - **A write is never put to the user without its change.** `checkAgentTools` refuses a write with no
   `describeChange`, and a `describe` that throws or returns `null` denies the call. Don't fall back to
   an approval that only names the tool.

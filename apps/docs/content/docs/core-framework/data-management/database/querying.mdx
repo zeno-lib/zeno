@@ -338,12 +338,12 @@ transaction back before `defineFormAction` converts it. On the client,
 `defineAction` still throws. Use it for an action whose errors no form renders
 (a delete button, a toggle).
 
-### Reads through a query route
+### Queries through a query route
 
 The browser runs server actions **one at a time**: Next.js queues each call
 until the one before it settles. That suits a write, but a screen whose cards
-each read through an action waits for every read in turn, and each one pays
-the round trip to the server and on to the database. Serve reads from a route
+each read through an action waits for each card in turn, and each one pays
+the round trip to the server and on to the database. Serve queries from a route
 instead, where each call is its own request and they run in parallel.
 
 `defineQuery`, which `createRequestDb` returns next to `defineAction`, takes
@@ -373,13 +373,13 @@ export const { POST } = createQueryRoute(queries)
 ```
 
 The browser side, `createQueryCaller`, and the server prefetch are on the
-[Queries](/docs/core-framework/data-management/queries#reads-through-a-query-route)
+[Queries](/docs/core-framework/data-management/queries#queries-through-a-query-route)
 page. Every entry in the map is a public endpoint, exactly like a server action:
 `defineQuery` checks the session and RLS authorizes the rows, and the schema
 bounds what a caller can ask for. `import "server-only"` makes a client import
 of the module fail the build instead of bundling your database client.
 
-### Reads and actions an agent can call
+### Queries and actions an agent can call
 
 `defineQuery`, `defineAction` and `defineFormAction` also take one object, which
 adds the `name` and `description` a tool list shows a model. The export is the
@@ -435,15 +435,20 @@ export const renamePostAction = defineAction({
   action). Use it where the request has no cookie session, such as a bearer
   token below. The export itself still resolves the cookie session.
 - `paged: true` (or `paged: { defaultLimit, maxLimit, maxOffset }`, 20, 50 and
-  10,000 by default) makes a query a paged read. It adds `limit` and `offset`
-  to `schema`, which must be an object schema without them, checks and
+  10,000 by default) makes a query paged. It adds `limit` and `offset`
+  to `schema`, which must be a `z.object()` from `zod` without them, checks and
   defaults both before `run` (`null` takes the default, as a model often sends
-  it), and adds them to the JSON Schema a tool list shows. The JSON Schema is
-  built only when a tool list asks for it, so a schema it can't express (a
-  `Date`) still works on a screen. `run` receives them with the rest of the input and must resolve to a
-  `Page`, such as [`findPage`](#paging-a-list)'s, and the description gains a
-  sentence on `items`, `total`, `hasMore` and how to ask for the next page.
+  it), and adds them to the JSON Schema a tool list shows. A bad `limit` or
+  `offset` fails with a `ZodError` that names it, as the rest of the input
+  does. The schema's own checks run on the whole input, so a `.refine()` sees
+  `limit` and `offset` too. The JSON Schema is built only for a tool list, so a schema it can't
+  express (a `Date`) still works on a screen. `run` receives them with the rest
+  of the input and must resolve to a `Page`, such as
+  [`findPage`](#paging-a-list)'s, and the description gains a sentence on
+  `items`, `total`, `hasMore` and how to ask for the next page.
   `definition.paged` holds the bounds.
+- `outputSchema`, on a query, is what it answers an agent. See
+  [What a query answers](#what-a-query-answers).
 - The positional forms keep working, and carry no definition.
 
 The definition sits on its own key because a function's `name` is read-only. It
@@ -451,6 +456,95 @@ survives `"use server"` for the server code that imports the export.
 
 [AI & agents](/docs/core-framework/ai) turns a list of these into AI SDK tools
 and an MCP endpoint.
+
+### What a query answers
+
+`outputSchema` describes what a query answers an agent, as JSON, and each tool
+output is checked against it. `toAiSdkTools` puts it at the end of each tool's
+description, so the model knows each field before it calls. `createMcpRoute`
+lists it beside the tool, and the client decides whether the model sees it.
+
+```typescript title="app/posts/queries.ts"
+const Post = z.object({
+  id: z.number(),
+  title: z.string(),
+  // JSON has no dates: a `Date` reaches the agent as its ISO date-time.
+  publishedAt: z.iso.datetime().nullable(),
+})
+
+export const getPostQuery = defineQuery({
+  name: "get_post",
+  description: "Get one post by its id. Returns null when the caller can't see it.",
+  schema: z.object({ id: z.number().int() }),
+  outputSchema: Post.nullable(),
+  run: (db, { id }) => db.query.posts.findFirst({ where: { id } }),
+})
+```
+
+- **`run` must resolve to what the schema takes.** TypeScript refuses a `run`
+  whose result doesn't match: a `null` title above, or a missing field. A `Date`
+  goes where the schema takes any string, whatever format it checks, which
+  TypeScript can't tell apart (see below), and `undefined` where the result, or
+  an item of an array, may be `null`, which it becomes. TypeScript gives what
+  `run` returns the schema's types where it can, so a computed literal, such as
+  `id > 0 ? "published" : "draft"` for a `z.enum()`, type-checks as written. It
+  can only when `run` takes a parameter with no type written on it, such as
+  `(db) =>`; in any other `run`, write it `as const`.
+- **A `z.object()` sends an agent only the keys it lists.** `findFirst` returns every
+  column, `body` included, but the tool output has `id`, `title` and
+  `publishedAt`: `z.object()` drops a key it doesn't list before the tool output
+  leaves the server. With `z.strictObject()`, an extra key fails every call, and
+  TypeScript can't tell; `z.looseObject()` sends it on.
+- **Every tool output is checked.** A result the schema refuses (a `Date` where
+  the schema says `z.iso.date()`, say, which TypeScript takes) fails the call
+  with a `ToolOutputError` naming each field, instead of sending an agent what
+  the schema says never comes back.
+- **Your screens get what `run` returns**, unchecked: the export and `invoke`
+  don't read `outputSchema`, only a tool list does.
+- **On a paged query, it describes one item.** `paged` puts it in the page's
+  `items`, beside `total` and `hasMore`, as it adds `limit` and `offset` to
+  the input.
+- **It describes JSON**, so JSON Schema must express it, as Zod 4.5.3 or later
+  writes it: `z.iso.datetime()`, never `z.date()`, `z.bigint()`, `z.map()` or
+  `z.set()`, and no `.transform()`. `createMcpRoute` and `toAiSdkTools` throw
+  when they are built with any of these.
+  TypeScript doesn't check this, so the error shows when the tool list is
+  built, not in your editor.
+- **TypeScript can't tell string formats apart**, so it lets a `Date` stand
+  for any string, and a format that refuses it fails every call. Match a date's
+  schema to what its column reads, or every call fails: a `Date` answers its full ISO date-time, and a `date()` column
+  reads `2026-12-14`, which is `z.iso.date()`.
+  [`timestamps({ mode: "string" })`](/docs/core-framework/data-management/database/tables#columns)
+  reads Postgres's own text, such as `2026-12-13 09:57:11.717207+00`, which
+  `z.iso.datetime()` refuses: describe it as `z.string()`, or read it as a
+  `Date`.
+- **A `numeric` column reads as a string**, such as `"12.50"`. Describe it as
+  `z.coerce.number()`, which takes the string and answers a number. It takes
+  `unknown` as far as TypeScript knows, so TypeScript doesn't check `run`
+  there; `z.coerce.number<string>()` checks that `run` gives a string.
+- **A schema whose type names only what it returns leaves `run` unchecked
+  there.** A recursive schema typed `z.ZodType<Comment>` names what it returns,
+  not what it takes, so TypeScript reads what it takes as `unknown` and doesn't
+  check `run` at that spot; each tool output is still checked when the tool
+  runs. Type it with Zod 4's getter
+  (`get replies(): z.ZodArray<typeof Comment>`), or as
+  `z.ZodType<Comment, Comment>`, which names both, and TypeScript checks `run`
+  there too.
+- **JSON has no `undefined`.** It sends an `undefined` result, or an
+  `undefined` item of an array, as `null`, so the schema is `.nullable()`
+  there, as `Post.nullable()` is above. On an array's item, TypeScript refuses
+  `undefined` for `.optional()`, and a `run` typed looser fails each call that
+  returns it there, with a `ToolOutputError`. A key whose value is `undefined`
+  is left out instead, so a key may be `.optional()`.
+- **In a helper that takes its schema as a type parameter, `run` can't be
+  checked.** TypeScript can't tell
+  what a schema it doesn't know yet takes, and its error names `@zeno-lib/db`'s
+  own types. Give that `outputSchema` as `z.ZodType`
+  (`outputSchema: z.array(item) as z.ZodType`): `run` goes unchecked there, and
+  each tool output is still checked.
+
+Writes take no `outputSchema`: over MCP, a write answers through the shared
+`apply_change` tool.
 
 ### Callers with a bearer token
 

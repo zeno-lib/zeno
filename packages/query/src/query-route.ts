@@ -15,7 +15,7 @@ const TRAILING_SLASH = /\/$/u
 
 /**
  * Builds the `POST` handler of a route that serves `queries` to the browser,
- * one request per call, so the reads of a screen run in parallel. Mount it on a
+ * one request per call, so a screen's queries run in parallel. Mount it on a
  * dynamic segment whose last part is the query's name:
  *
  * ```ts

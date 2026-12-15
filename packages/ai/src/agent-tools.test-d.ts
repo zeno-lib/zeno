@@ -27,7 +27,7 @@ test("only an object-form export with describeChange on a write is a tool", () =
   expectTypeOf(positional).not.toExtend<AgentTool<Context>>()
 })
 
-test("createMcpRoute takes reads in tools, run as the bearer caller", () => {
+test("createMcpRoute takes queries in tools, run as the bearer caller", () => {
   createMcpRoute({
     getContext: getBearerContext,
     name: "example",

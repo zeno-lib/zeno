@@ -1,7 +1,9 @@
+import type { ZodObject, ZodType } from "zod"
 import type { ActionIssue, ActionResult } from "./action-result.ts"
 import { FieldValidationError, toActionError } from "./action-result.ts"
+import { pagedOutputSchemaOf, withPageSchema } from "./page-schemas.ts"
 import type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
-import { describePage, toPageLimits, withPageSchema } from "./pages.ts"
+import { describePage, toPageLimits } from "./pages.ts"
 
 /**
  * The slice of a schema `defineAction` needs: a throwing `parse`, plus the
@@ -9,13 +11,79 @@ import { describePage, toPageLimits, withPageSchema } from "./pages.ts"
  * Zod 4 schemas satisfy it as they are; so does anything else that implements
  * Standard Schema and exposes `parse`.
  */
-export interface ActionSchema<TInput, TOutput> {
+export interface ActionSchema<TInput, TParsedInput> {
   readonly "~standard": {
     readonly types?:
-      | { readonly input: TInput; readonly output: TOutput }
+      | { readonly input: TInput; readonly output: TParsedInput }
       | undefined
   }
-  parse: (input: unknown) => TOutput
+  parse: (input: unknown) => TParsedInput
+}
+
+/**
+ * The Zod schema of what a query answers a model, as JSON: `z.iso.datetime()`
+ * where `run` returns a `Date`. The AI tools check each output against it.
+ */
+export type OutputSchema = ZodType
+
+/**
+ * The JSON `run`'s result must make: what `TOutputSchema` takes. `unknown` for
+ * a schema typed only by its output, such as `z.ZodType<Post>`.
+ */
+type OutputSchemaInput<TOutputSchema> = TOutputSchema extends {
+  readonly _zod: { readonly input: unknown }
+}
+  ? TOutputSchema["_zod"]["input"]
+  : unknown
+
+/**
+ * What `run` may resolve to for `TJson`, the JSON its `outputSchema` takes,
+ * such as a `Date` where any string goes. Past eight levels, anything goes.
+ */
+export type RunResultFor<TJson> = RunResultAt<TJson, []>
+
+/**
+ * `SerializesTo` where JSON sends `undefined` as `null`: an array's item, and
+ * the whole output.
+ */
+type RunResultAt<TJson, TDepth extends 0[]> =
+  | SerializesTo<TJson, TDepth>
+  | (null extends TJson ? undefined : never)
+
+/**
+ * The values whose JSON is `TJson`. A `Date` in `TJson`, which a tool list
+ * refuses, takes anything, and a branded number is a number, not an object.
+ */
+type SerializesTo<TJson, TDepth extends 0[] = []> = unknown extends TJson
+  ? unknown
+  : TDepth["length"] extends 8
+    ? unknown
+    : TJson extends string
+      ? TJson | { toJSON: () => TJson }
+      : TJson extends number | boolean | bigint
+        ? TJson
+        : TJson extends Date
+          ? unknown
+          : TJson extends readonly unknown[]
+            ? ArrayResultAt<TJson, [...TDepth, 0]>
+            : TJson extends object
+              ? {
+                  [TKey in keyof TJson]: SerializesTo<
+                    TJson[TKey],
+                    [...TDepth, 0]
+                  >
+                }
+              : TJson
+
+/**
+ * An array, item by item. `run` may return an `undefined` item only where the
+ * item takes `null`, which JSON sends instead.
+ */
+type ArrayResultAt<TJson extends readonly unknown[], TDepth extends 0[]> = {
+  readonly [TIndex in keyof TJson]: RunResultAt<
+    Exclude<TJson[TIndex], undefined>,
+    TDepth
+  >
 }
 
 /** What a request context must carry for `defineAction` to hand it over. */
@@ -26,13 +94,25 @@ export interface ActionContext<TDb> {
 /** An action's body: the RLS-bound `db`, the parsed input, and the context. */
 export type ActionHandler<
   TContext extends ActionContext<unknown>,
-  TOutput,
+  TParsedInput,
   TResult,
 > = (
   db: TContext["db"],
-  input: TOutput,
+  input: TParsedInput,
   context: TContext
 ) => TResult | Promise<TResult>
+
+/**
+ * A query's `run`, as a conditional on `TResult`, so TypeScript fills in the
+ * inferred `outputSchema` and a literal such as `"open"` doesn't widen.
+ */
+type QueryRun<
+  TContext extends ActionContext<unknown>,
+  TParsedInput,
+  TResult,
+> = [TResult] extends [unknown]
+  ? ActionHandler<TContext, TParsedInput, TResult>
+  : never
 
 /**
  * What an action resolves to: the handler's result, with `undefined` (and
@@ -65,67 +145,80 @@ export interface ChangeDescription {
  * `describe` calls it with the parsed input, before the write runs, on a
  * read-only `db`. Wrap several reads in `db.transaction` for one snapshot.
  */
-export type DescribeChange<TContext extends ActionContext<unknown>, TOutput> = (
+export type DescribeChange<
+  TContext extends ActionContext<unknown>,
+  TParsedInput,
+> = (
   db: TContext["db"],
-  input: TOutput,
+  input: TParsedInput,
   context: TContext
 ) => ChangeDescription | Promise<ChangeDescription>
 
 /**
  * The object form of `defineQuery`: the positional pair, plus the `name` and
  * `description` a tool list shows a model. The name is the tool's: 1 to 64
- * letters, digits, `_` or `-`.
+ * letters, digits, `_` or `-`. `outputSchema`, optional, is what the query
+ * answers, and `run` must resolve to what it takes.
  */
 export interface QueryOptions<
   TContext extends ActionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
+  TOutputSchema = OutputSchema,
 > {
   description: string
   name: string
-  run: ActionHandler<TContext, TOutput, TResult>
-  schema: ActionSchema<TInput, TOutput>
+  outputSchema?: TOutputSchema
+  run: QueryRun<TContext, TParsedInput, TResult>
+  schema: ActionSchema<TInput, TParsedInput>
 }
 
 /**
- * The object form of `defineQuery` for a paged read: `paged` adds `limit` and
- * `offset` to `schema`, which must be an object schema without them, and `run`
- * receives both with the rest of the input and resolves to a `Page`.
- * `paged: true` takes the default bounds.
+ * The object form of `defineQuery` for a paged query: `paged` adds `limit` and
+ * `offset` to `schema`, and `outputSchema` describes one item.
  */
 export interface PagedQueryOptions<
   TContext extends ActionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult extends Page<unknown>,
-> extends Omit<QueryOptions<TContext, TInput, TOutput, TResult>, "run"> {
+  TOutputSchema = OutputSchema,
+> extends Omit<
+    QueryOptions<TContext, TInput, TParsedInput, TResult, TOutputSchema>,
+    "outputSchema" | "run"
+  > {
+  outputSchema?: TOutputSchema
   paged: true | PageOptions
-  run: ActionHandler<TContext, TOutput & PageInput, TResult>
+  run: QueryRun<TContext, TParsedInput & PageInput, TResult>
+  schema: ActionSchema<TInput, TParsedInput> & ZodObject
 }
 
 /** The object form of `defineAction`: a query's fields, plus `describeChange`. */
 export interface ActionOptions<
   TContext extends ActionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends QueryOptions<TContext, TInput, TOutput, TResult> {
-  describeChange?: DescribeChange<TContext, TOutput>
+> extends Omit<
+    QueryOptions<TContext, TInput, TParsedInput, TResult>,
+    "outputSchema"
+  > {
+  describeChange?: DescribeChange<TContext, TParsedInput>
 }
 
 /** The object form of `defineFormAction`, with its validating schema. */
 export interface FormActionOptions<
   TContext extends ActionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
 > {
-  describeChange?: DescribeChange<TContext, TOutput>
+  describeChange?: DescribeChange<TContext, TParsedInput>
   description: string
   name: string
-  run: ActionHandler<TContext, TOutput, TResult>
-  schema: FormActionSchema<TInput, TOutput>
+  run: ActionHandler<TContext, TParsedInput, TResult>
+  schema: FormActionSchema<TInput, TParsedInput>
 }
 
 /**
@@ -139,13 +232,17 @@ export interface FormActionOptions<
 export interface QueryDefinition<
   TContext extends ActionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends QueryOptions<TContext, TInput, TOutput, TResult> {
+> extends QueryOptions<TContext, TInput, TParsedInput, TResult> {
   invoke: (input: unknown, context: TContext) => Promise<ActionValue<TResult>>
   readonly kind: "query"
   /**
-   * The bounds of `limit` and `offset` on a paged read, which its schema
+   * What the query answers, if it has one; on a paged query, the whole page's.
+   */
+  readonly outputSchema?: OutputSchema
+  /**
+   * The bounds of `limit` and `offset` on a paged query, which its schema
    * already checks; absent on any other.
    */
   readonly paged?: PageLimits
@@ -160,9 +257,9 @@ export interface QueryDefinition<
 export interface ActionDefinition<
   TContext extends ActionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends ActionOptions<TContext, TInput, TOutput, TResult> {
+> extends ActionOptions<TContext, TInput, TParsedInput, TResult> {
   describe: (
     input: unknown,
     context: TContext
@@ -179,9 +276,9 @@ export interface ActionDefinition<
 export interface FormActionDefinition<
   TContext extends ActionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends FormActionOptions<TContext, TInput, TOutput, TResult> {
+> extends FormActionOptions<TContext, TInput, TParsedInput, TResult> {
   describe: (
     input: unknown,
     context: TContext
@@ -225,43 +322,55 @@ export type Described<TDefinition extends { describeChange?: unknown }> =
  * the same action, with an `ActionDefinition` on its `definition` key.
  */
 export interface DefineAction<TContext extends ActionContext<unknown>> {
-  <TInput, TOutput, TResult>(
-    schema: ActionSchema<TInput, TOutput>,
-    handler: ActionHandler<TContext, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    schema: ActionSchema<TInput, TParsedInput>,
+    handler: ActionHandler<TContext, TParsedInput, TResult>
   ): (input: TInput) => Promise<ActionValue<TResult>>
-  <TInput, TOutput, TResult>(
-    options: ActionOptions<TContext, TInput, TOutput, TResult> & {
-      describeChange: DescribeChange<TContext, TOutput>
+  <TInput, TParsedInput, TResult>(
+    options: ActionOptions<TContext, TInput, TParsedInput, TResult> & {
+      describeChange: DescribeChange<TContext, TParsedInput>
     }
   ): Defined<
     (input: TInput) => Promise<ActionValue<TResult>>,
-    Described<ActionDefinition<TContext, TInput, TOutput, TResult>>
+    Described<ActionDefinition<TContext, TInput, TParsedInput, TResult>>
   >
-  <TInput, TOutput, TResult>(
-    options: ActionOptions<TContext, TInput, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    options: ActionOptions<TContext, TInput, TParsedInput, TResult>
   ): Defined<
     (input: TInput) => Promise<ActionValue<TResult>>,
-    ActionDefinition<TContext, TInput, TOutput, TResult>
+    ActionDefinition<TContext, TInput, TParsedInput, TResult>
   >
 }
 
 /**
- * `defineAction` for a read. The object form,
- * `defineQuery({ name, description, schema, run })`, marks it read-only.
+ * `defineAction` for a query. The object form,
+ * `defineQuery({ name, description, schema, run })`, marks it read-only. With
+ * an `outputSchema`, `run` must resolve to what it takes (`RunResultFor`).
  */
 export interface DefineQuery<TContext extends ActionContext<unknown>> {
-  <TInput, TOutput, TResult>(
-    schema: ActionSchema<TInput, TOutput>,
-    handler: ActionHandler<TContext, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    schema: ActionSchema<TInput, TParsedInput>,
+    handler: ActionHandler<TContext, TParsedInput, TResult>
   ): (input: TInput) => Promise<ActionValue<TResult>>
-  <TInput, TOutput, TResult extends Page<unknown>>(
-    options: PagedQueryOptions<TContext, TInput, TOutput, TResult>
+  <
+    TInput,
+    TParsedInput,
+    TResult extends Page<RunResultFor<OutputSchemaInput<TOutputSchema>>>,
+    TOutputSchema extends OutputSchema = OutputSchema,
+  >(
+    options: PagedQueryOptions<
+      TContext,
+      TInput,
+      TParsedInput,
+      TResult,
+      TOutputSchema
+    >
   ): Defined<
     (input: TInput & Partial<PageInput>) => Promise<ActionValue<TResult>>,
     QueryDefinition<
       TContext,
       TInput & Partial<PageInput>,
-      TOutput & PageInput,
+      TParsedInput & PageInput,
       TResult
     > & { readonly paged: PageLimits }
   >
@@ -269,13 +378,24 @@ export interface DefineQuery<TContext extends ActionContext<unknown>> {
   // overloads picks this one for `paged: BOUNDS` with `BOUNDS` declared
   // `as const`, which lacks `PageOptions`' other keys, and `run` loses
   // `limit` and `offset`.
-  <TInput, TOutput, TResult>(
-    options: QueryOptions<TContext, TInput, TOutput, TResult> & {
+  <
+    TInput,
+    TParsedInput,
+    TResult extends RunResultFor<OutputSchemaInput<TOutputSchema>>,
+    TOutputSchema extends OutputSchema = OutputSchema,
+  >(
+    options: QueryOptions<
+      TContext,
+      TInput,
+      TParsedInput,
+      TResult,
+      TOutputSchema
+    > & {
       readonly paged?: undefined
     }
   ): Defined<
     (input: TInput) => Promise<ActionValue<TResult>>,
-    QueryDefinition<TContext, TInput, TOutput, TResult>
+    QueryDefinition<TContext, TInput, TParsedInput, TResult>
   >
 }
 
@@ -302,11 +422,11 @@ function withDefinition<TFunction extends object, TDefinition>(
 // `invoke` follow.
 function createRunner<
   TContext extends ActionContext<unknown>,
-  TOutput,
+  TParsedInput,
   TResult,
 >(
-  schema: ActionSchema<unknown, TOutput>,
-  handler: ActionHandler<TContext, TOutput, TResult>
+  schema: ActionSchema<unknown, TParsedInput>,
+  handler: ActionHandler<TContext, TParsedInput, TResult>
 ) {
   return async (
     input: unknown,
@@ -320,97 +440,77 @@ function createRunner<
   }
 }
 
-type DefinitionKind = "action" | "formAction" | "query"
-
 type AnySchema = ActionSchema<unknown, unknown> &
   FormActionSchema<unknown, unknown>
 
 type AnyOptions<TContext extends ActionContext<unknown>> = Omit<
   ActionOptions<TContext, unknown, unknown, unknown>,
   "schema"
-> & { paged?: true | PageOptions; schema: AnySchema }
-
-// What sets the builders apart: how they parse and how they run.
-const PARSERS = {
-  action: (schema: AnySchema, input: unknown) => schema.parse(input),
-  formAction: async (schema: AnySchema, input: unknown) => {
-    const parsed = await schema["~standard"].validate(input)
-    if (parsed.issues) {
-      const { fieldErrors, formErrors } = toActionError(parsed.issues)
-      throw new FieldValidationError(fieldErrors, { formErrors })
-    }
-    return parsed.value
-  },
-  query: (schema: AnySchema, input: unknown) => schema.parse(input),
+> & {
+  outputSchema?: OutputSchema
+  paged?: true | PageOptions
+  schema: AnySchema
 }
 
-const RUNNERS = {
-  action: createRunner,
-  formAction: createFormRunner,
-  query: createRunner,
+type AnyHandler<TContext extends ActionContext<unknown>> = ActionHandler<
+  TContext,
+  unknown,
+  unknown
+>
+
+// How a definition runs a call: parse, resolve the context, then run.
+type Runner<TContext extends ActionContext<unknown>> = (
+  input: unknown,
+  getContext: () => TContext | Promise<TContext>
+) => Promise<unknown>
+
+// A query's options as the definition keeps them. A paged one's schema,
+// description and outputSchema gain the page.
+function prepareQueryOptions<TContext extends ActionContext<unknown>>({
+  outputSchema,
+  paged: pagedOption,
+  ...options
+}: AnyOptions<TContext>) {
+  const paged = pagedOption ? toPageLimits(pagedOption) : undefined
+  if (!paged) {
+    return { options, outputSchema, paged }
+  }
+  return {
+    options: {
+      ...options,
+      description: `${options.description} ${describePage(paged)}`,
+      schema: withPageSchema(options.name, options.schema, paged) as AnySchema,
+    },
+    outputSchema: outputSchema && pagedOutputSchemaOf(outputSchema),
+    paged,
+  }
 }
 
-function bindDefinition<TContext extends ActionContext<unknown>>(
-  getContext: () => Promise<TContext>,
-  kind: DefinitionKind,
+// A write's definition, all but its `kind`, given how it runs and how
+// `describe` parses its input. `describe` reads through `readOnlyContext`.
+function toWriteDefinition<TContext extends ActionContext<unknown>>(
+  options: AnyOptions<TContext>,
+  run: Runner<TContext>,
+  parse: (input: unknown) => unknown,
   readOnlyContext: (context: TContext) => TContext
 ) {
-  const createRun = RUNNERS[kind] as (
-    schema: AnySchema,
-    handler: ActionHandler<TContext, unknown, unknown>
-  ) => (
-    input: unknown,
-    getContext: () => TContext | Promise<TContext>
-  ) => Promise<unknown>
-  const parse = PARSERS[kind]
-
-  return (
-    schemaOrOptions: AnySchema | AnyOptions<TContext>,
-    handler?: ActionHandler<TContext, unknown, unknown>
-  ) => {
-    if (handler) {
-      const run = createRun(schemaOrOptions as AnySchema, handler)
-      return (input: unknown) => run(input, getContext)
-    }
-
-    const { paged: pagedOption, ...options } =
-      schemaOrOptions as AnyOptions<TContext>
-    const paged =
-      kind === "query" && pagedOption ? toPageLimits(pagedOption) : undefined
-    if (paged) {
-      options.schema = withPageSchema(options.schema, paged) as AnySchema
-      options.description = `${options.description} ${describePage(paged)}`
-    }
-    const run = createRun(options.schema, options.run)
-    const prepare =
-      kind === "query" ? readOnlyContext : (context: TContext) => context
-    const describeChange = kind === "query" ? undefined : options.describeChange
-    const describe = async (input: unknown, context: TContext) => {
+  const { describeChange } = options
+  return {
+    ...(describeChange ? { describeChange } : {}),
+    describe: async (input: unknown, context: TContext) => {
       if (!describeChange) {
         return null
       }
-      const parsed = await parse(options.schema, input)
+      const parsed = await parse(input)
       const readOnly = readOnlyContext(context)
       return describeChange(readOnly.db, parsed, readOnly)
-    }
-
-    return withDefinition(
-      async (input: unknown) =>
-        run(input, async () => prepare(await getContext())),
-      {
-        ...(describeChange ? { describeChange } : {}),
-        ...(kind === "query" ? {} : { describe }),
-        description: options.description,
-        invoke: (input: unknown, context: TContext) =>
-          run(input, () => prepare(context)),
-        kind,
-        name: options.name,
-        ...(paged ? { paged } : {}),
-        readOnly: kind === "query",
-        run: options.run,
-        schema: options.schema,
-      }
-    )
+    },
+    description: options.description,
+    invoke: (input: unknown, context: TContext) => run(input, () => context),
+    name: options.name,
+    readOnly: false,
+    run: options.run,
+    schema: options.schema,
   }
 }
 
@@ -428,11 +528,26 @@ export function createDefineAction<TContext extends ActionContext<unknown>>(
   getContext: () => Promise<TContext>,
   readOnlyContext: (context: TContext) => TContext
 ): DefineAction<TContext> {
-  return bindDefinition(
-    getContext,
-    "action",
-    readOnlyContext
-  ) as DefineAction<TContext>
+  return ((
+    schemaOrOptions: AnySchema | AnyOptions<TContext>,
+    handler?: AnyHandler<TContext>
+  ) => {
+    if (handler) {
+      const run = createRunner(schemaOrOptions as AnySchema, handler)
+      return (input: unknown) => run(input, getContext)
+    }
+    const options = schemaOrOptions as AnyOptions<TContext>
+    const run = createRunner(options.schema, options.run)
+    return withDefinition((input: unknown) => run(input, getContext), {
+      ...toWriteDefinition(
+        options,
+        run,
+        (input) => options.schema.parse(input),
+        readOnlyContext
+      ),
+      kind: "action",
+    })
+  }) as DefineAction<TContext>
 }
 
 /**
@@ -443,11 +558,35 @@ export function createDefineQuery<TContext extends ActionContext<unknown>>(
   getContext: () => Promise<TContext>,
   readOnlyContext: (context: TContext) => TContext
 ): DefineQuery<TContext> {
-  return bindDefinition(
-    getContext,
-    "query",
-    readOnlyContext
-  ) as DefineQuery<TContext>
+  return ((
+    schemaOrOptions: AnySchema | AnyOptions<TContext>,
+    handler?: AnyHandler<TContext>
+  ) => {
+    if (handler) {
+      const run = createRunner(schemaOrOptions as AnySchema, handler)
+      return (input: unknown) => run(input, getContext)
+    }
+    const { options, outputSchema, paged } = prepareQueryOptions(
+      schemaOrOptions as AnyOptions<TContext>
+    )
+    const run = createRunner(options.schema, options.run)
+    return withDefinition(
+      (input: unknown) =>
+        run(input, async () => readOnlyContext(await getContext())),
+      {
+        description: options.description,
+        invoke: (input: unknown, context: TContext) =>
+          run(input, () => readOnlyContext(context)),
+        kind: "query",
+        name: options.name,
+        ...(outputSchema ? { outputSchema } : {}),
+        ...(paged ? { paged } : {}),
+        readOnly: true,
+        run: options.run,
+        schema: options.schema,
+      }
+    )
+  }) as DefineQuery<TContext>
 }
 
 /**
@@ -455,21 +594,21 @@ export function createDefineQuery<TContext extends ActionContext<unknown>>(
  * reports failures as issues with paths instead of throwing. Zod 4 schemas
  * satisfy it as they are.
  */
-export interface FormActionSchema<TInput, TOutput> {
+export interface FormActionSchema<TInput, TParsedInput> {
   readonly "~standard": {
     readonly types?:
-      | { readonly input: TInput; readonly output: TOutput }
+      | { readonly input: TInput; readonly output: TParsedInput }
       | undefined
     readonly validate: (
       value: unknown
     ) =>
-      | FormActionSchemaResult<TOutput>
-      | Promise<FormActionSchemaResult<TOutput>>
+      | FormActionSchemaResult<TParsedInput>
+      | Promise<FormActionSchemaResult<TParsedInput>>
   }
 }
 
-type FormActionSchemaResult<TOutput> =
-  | { readonly value: TOutput; readonly issues?: undefined }
+type FormActionSchemaResult<TParsedInput> =
+  | { readonly value: TParsedInput; readonly issues?: undefined }
   | { readonly issues: readonly ActionIssue[] }
 
 /**
@@ -479,23 +618,23 @@ type FormActionSchemaResult<TOutput> =
  * form puts a `FormActionDefinition` on the action's `definition` key.
  */
 export interface DefineFormAction<TContext extends ActionContext<unknown>> {
-  <TInput, TOutput, TResult>(
-    schema: FormActionSchema<TInput, TOutput>,
-    handler: ActionHandler<TContext, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    schema: FormActionSchema<TInput, TParsedInput>,
+    handler: ActionHandler<TContext, TParsedInput, TResult>
   ): (input: TInput) => Promise<ActionResult<Awaited<TResult>>>
-  <TInput, TOutput, TResult>(
-    options: FormActionOptions<TContext, TInput, TOutput, TResult> & {
-      describeChange: DescribeChange<TContext, TOutput>
+  <TInput, TParsedInput, TResult>(
+    options: FormActionOptions<TContext, TInput, TParsedInput, TResult> & {
+      describeChange: DescribeChange<TContext, TParsedInput>
     }
   ): Defined<
     (input: TInput) => Promise<ActionResult<Awaited<TResult>>>,
-    Described<FormActionDefinition<TContext, TInput, TOutput, TResult>>
+    Described<FormActionDefinition<TContext, TInput, TParsedInput, TResult>>
   >
-  <TInput, TOutput, TResult>(
-    options: FormActionOptions<TContext, TInput, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    options: FormActionOptions<TContext, TInput, TParsedInput, TResult>
   ): Defined<
     (input: TInput) => Promise<ActionResult<Awaited<TResult>>>,
-    FormActionDefinition<TContext, TInput, TOutput, TResult>
+    FormActionDefinition<TContext, TInput, TParsedInput, TResult>
   >
 }
 
@@ -510,20 +649,46 @@ export function createDefineFormAction<TContext extends ActionContext<unknown>>(
   getContext: () => Promise<TContext>,
   readOnlyContext: (context: TContext) => TContext
 ): DefineFormAction<TContext> {
-  return bindDefinition(
-    getContext,
-    "formAction",
-    readOnlyContext
-  ) as DefineFormAction<TContext>
+  return ((
+    schemaOrOptions: AnySchema | AnyOptions<TContext>,
+    handler?: AnyHandler<TContext>
+  ) => {
+    if (handler) {
+      const run = createFormRunner(schemaOrOptions as AnySchema, handler)
+      return (input: unknown) => run(input, getContext)
+    }
+    const options = schemaOrOptions as AnyOptions<TContext>
+    const run = createFormRunner(options.schema, options.run)
+    return withDefinition((input: unknown) => run(input, getContext), {
+      ...toWriteDefinition(
+        options,
+        run,
+        (input) => parseFormInput(options.schema, input),
+        readOnlyContext
+      ),
+      kind: "formAction",
+    })
+  }) as DefineFormAction<TContext>
+}
+
+// How a form action's `describe` parses its input: the schema's issues throw
+// a `FieldValidationError`.
+async function parseFormInput(schema: AnySchema, input: unknown) {
+  const parsed = await schema["~standard"].validate(input)
+  if (parsed.issues) {
+    const { fieldErrors, formErrors } = toActionError(parsed.issues)
+    throw new FieldValidationError(fieldErrors, { formErrors })
+  }
+  return parsed.value
 }
 
 function createFormRunner<
   TContext extends ActionContext<unknown>,
-  TOutput,
+  TParsedInput,
   TResult,
 >(
-  schema: FormActionSchema<unknown, TOutput>,
-  handler: ActionHandler<TContext, TOutput, TResult>
+  schema: FormActionSchema<unknown, TParsedInput>,
+  handler: ActionHandler<TContext, TParsedInput, TResult>
 ) {
   return async (
     input: unknown,

@@ -16,8 +16,8 @@ client → /mcp ── 401, WWW-Authenticate ──→ /.well-known/oauth-protec
 ```
 
 <Callout>
-  Reads run when the model calls them. A write runs only once the user confirms its change in a card
-  the client shows in the chat: see [Writes the user approves](#writes-the-user-approves).
+  Queries run when the model calls them. A write runs only once the user confirms its change in a
+  card the client shows in the chat: see [Writes the user approves](#writes-the-user-approves).
 </Callout>
 
 ## Turn on the OAuth server
@@ -110,13 +110,13 @@ expires (an hour by default). Set `confirmSession: true` to check the session on
 ```typescript title="app/mcp/route.ts"
 import { createMcpRoute } from "@zeno-lib/ai/mcp"
 import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/server"
-import { agentReads } from "@/app/agent-tools"
+import { agentQueries } from "@/app/agent-tools"
 import { getBearerContext } from "@/lib/server-db"
 
 export const { GET, POST, DELETE } = createMcpRoute({
   name: "acme",
   version: "1.0.0",
-  tools: agentReads,
+  tools: agentQueries,
   getContext: getBearerContext,
   resourceMetadataUrl: () =>
     getOAuthProtectedResourceMetadataUrl(new URL(process.env.MCP_URL!)),
@@ -129,6 +129,27 @@ export const { GET, POST, DELETE } = createMcpRoute({
   `WWW-Authenticate` header that points at the metadata below.
 - The route is stateless: each request gets a fresh MCP server. It answers the 2026-07-28 revision
   and the 2025-era `initialize` handshake clients fall back to.
+- A query answers with `structuredContent` and the same JSON as text, for clients that read only
+  text. A query with an [`outputSchema`](/docs/core-framework/data-management/database/querying#what-a-query-answers)
+  lists it as Zod writes it, without the `additionalProperties: false` on each object, and answers
+  what it returns. Use `z.partialRecord()` for a record whose keys may be missing: for
+  `z.record(z.enum([...]), value.optional())`, Zod lists every key as required, so a client refuses
+  an output that leaves one out. On 2026-07-28, `structuredContent` is the tool output as it is, a
+  `null` or a list included. The 2025 revision takes only an object there, so the MCP SDK sends
+  `{ "result": … }` instead, and lists the schema wrapped the same way, whenever the tool output
+  isn't an object or the schema allows something else, such as a `.nullable()` schema's `null`. So a
+  `.nullable()` query answers `{ "result": { … } }` to a 2025 client even when it finds the record.
+  The text stays the bare tool output.
+- A client checks each output against the tool list it fetched last, and the route can't make it
+  list again. After a deploy that adds a key to an `outputSchema`, every output still passes. After
+  a deploy that lets a query answer something its old list doesn't take, such as a new enum value, a
+  `null`, a higher max or a lower min, a key no longer required, or a value a dropped `outputSchema`
+  used to coerce, a client that listed before refuses those outputs until it lists again. Most
+  clients list again when they reconnect. On the 2025 revision, the same goes for a root that
+  gains or loses `.nullable()`, which starts or stops the `{ "result": … }` wrap, and for a
+  `.nullable()` query that loses its `outputSchema`. The MCP SDK's own client (2.5.0) checks against
+  the list it holds, however old. On 2026-07-28, the route sends a cache time (`ttlMs`) of 0, so
+  whenever a client lists again, it gets the route's current list.
 - `setup(server, context)` runs on each request's server after the tools are registered, to add a
   resource or a tool of your own. `monitorMcpServer` from `@zeno-lib/sentry/mcp` is one: it traces
   the calls in Sentry without their input or result
@@ -173,11 +194,11 @@ user  → Confirm → apply_change({ proposal }) → checks → describe again �
 
 ```typescript title="app/mcp/route.ts"
 import { createMcpRoute } from "@zeno-lib/ai/mcp"
-import { agentReads, agentWrites } from "@/app/agent-tools"
+import { agentQueries, agentWrites } from "@/app/agent-tools"
 
 export const { GET, POST, DELETE } = createMcpRoute({
   // …
-  tools: agentReads,
+  tools: agentQueries,
   writes: {
     tools: agentWrites,
     secret: process.env.MCP_PROPOSAL_SECRET!,
@@ -265,7 +286,7 @@ to keep a record of who called what:
 export const { GET, POST, DELETE } = createMcpRoute({
   // …
   onToolCall: async (call, { claims, via }) => {
-    // A paged read returns { items, total, hasMore }.
+    // A paged query returns { items, total, hasMore }.
     const page = call.ok
       ? (call.result as { items?: unknown[]; total?: number } | null)
       : null
@@ -290,20 +311,21 @@ const toText = (value: unknown) =>
   )
 ```
 
-- `call.input` is the input as the tool's schema parsed it, with a paged read's `limit` and `offset`
-  filled in. It can hold what JSON can't (a `bigint` from a transform), and a refused call's input
-  is whatever the client sent, at any size: turn it into bounded text before you store it.
-  `call.result` is what the definition returned, before it became JSON text: what to count from it
-  is yours to pick.
+- `call.input` is the input as the tool's schema parsed it, with a paged query's `limit` and
+  `offset` filled in. It can hold what JSON can't (a `bigint` from a transform), and a refused
+  call's input is whatever the client sent, at any size: turn it into bounded text before you store
+  it. `call.result` is what the definition returned, before it became JSON text, so it still holds
+  the keys a query's `outputSchema` drops from the tool output: store only what you pick from it.
 - A failed call has `ok: false` and the `error` the tool threw. Input the schema refuses is reported
   too, with the arguments the client sent and a `ToolInputError` whose message names each refused
   field and whose `issues` hold the details; the tool never ran. A schema that throws is reported
-  with what it threw.
-- The answer waits for `onToolCall`, so the record is written before the client sees the result:
+  with what it threw. A result the query's `outputSchema` refuses is reported with a
+  `ToolOutputError`, shaped the same.
+- The output waits for `onToolCall`, so the record is written before the client sees it:
   on a serverless host, work left running after the response can be frozen or dropped. Its time
   adds to every call's, so keep it to one write and bound it (a statement timeout).
-- Whatever `onToolCall` throws goes to `onError`, and the client's answer is unchanged. Set
-  `onError` too, or a failing audit write goes unnoticed.
+- Whatever `onToolCall` throws goes to `onError`, and the client gets the same output.
+  Set `onError` too, or a failing audit write goes unnoticed.
 - A write is reported twice. Its propose call has `result: { change, proposalId }`. The
   `apply_change` call has `input: { proposalId, tool, input }` (the write and the input the model
   sent it) and what the write returned. A proposal it refused is reported with a

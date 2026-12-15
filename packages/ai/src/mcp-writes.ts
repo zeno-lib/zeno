@@ -10,7 +10,11 @@ import type {
   AgentTool,
   AgentWriteDefinition,
 } from "./agent-tools.ts"
-import { checkAgentTools, formatChange, schemaParts } from "./agent-tools.ts"
+import {
+  checkAgentTools,
+  formatChange,
+  toToolInputParts,
+} from "./agent-tools.ts"
 import { cardHtml } from "./approval-card/html.ts"
 import type { ApprovalContent, ProposalRefusal } from "./approval-protocol.ts"
 import { APPLY_TOOL, CARD_URI, PROPOSAL_META_KEY } from "./approval-protocol.ts"
@@ -167,7 +171,7 @@ const userOf = (context: unknown): string => {
 }
 
 // The card's data, and the text a plain client (or the model) reads.
-const answer = (
+const approvalOutput = (
   content: ApprovalContent,
   text: string,
   meta?: CallToolResult["_meta"]
@@ -181,7 +185,7 @@ const answer = (
 })
 
 // What `apply_change` answers, and what it reports to `onToolCall`.
-type Answer = {
+type ApplyOutput = {
   readonly outcome: McpToolOutcome
   readonly result: CallToolResult
 }
@@ -189,27 +193,27 @@ type Answer = {
 const refused = (
   reason: Exclude<ProposalRefusal, "stale">,
   message: string
-): Answer => ({
+): ApplyOutput => ({
   outcome: { error: new ProposalRefusedError(reason, message), ok: false },
-  result: answer({ message, status: reason }, message),
+  result: approvalOutput({ message, status: reason }, message),
 })
 
-const failed = (error: unknown): Answer => {
+const failed = (error: unknown): ApplyOutput => {
   const message = `The change could not be saved: ${errorMessage(error)}`
   return {
     outcome: { error, ok: false },
-    result: answer({ message, status: "failed" }, message),
+    result: approvalOutput({ message, status: "failed" }, message),
   }
 }
 
 // Runs a step whose throw ends the apply as `failed`.
 const attempt = async <T>(
   step: () => T | Promise<T>
-): Promise<{ value: T } | { answer: Answer }> => {
+): Promise<{ value: T } | { output: ApplyOutput }> => {
   try {
     return { value: await step() }
   } catch (error) {
-    return { answer: failed(error) }
+    return { output: failed(error) }
   }
 }
 
@@ -224,20 +228,20 @@ export type RouteWrites<TContext> = {
 }
 
 /**
- * Checks `writes` when the route is built: one tool per name across reads and
+ * Checks `writes` when the route is built: one tool per name across queries and
  * writes, a `describeChange` on every write, none named `apply_change`, and a
  * long enough secret.
  */
 export function prepareWrites<TContext>(
-  reads: readonly AgentQuery<TContext>[],
+  queries: readonly AgentQuery<TContext>[],
   writes: McpWrites<TContext>
 ): RouteWrites<TContext> {
   for (const { definition } of writes.tools) {
     if (definition?.readOnly) {
-      throw new TypeError(`"${definition.name}" reads: serve it in tools`)
+      throw new TypeError(`"${definition.name}" is a query: serve it in tools`)
     }
   }
-  const all = [...reads, ...writes.tools]
+  const all = [...queries, ...writes.tools]
   checkAgentTools<TContext>(all)
   if (all.some(({ definition }) => definition.name === APPLY_TOOL)) {
     throw new TypeError(
@@ -260,11 +264,11 @@ export function prepareWrites<TContext>(
   }
   const ttlMs = ttlSeconds * 1000
   const seal = createProposalSeal(secrets)
-  // Once per route: `schemaParts` checks the schema and keeps its JSON Schema.
+  // Once per route, not per request.
   const definitions = new Map(
     writes.tools.map(({ definition }) => [
       definition.name,
-      { definition, ...schemaParts(definition) },
+      { definition, ...toToolInputParts(definition) },
     ])
   )
 
@@ -303,7 +307,7 @@ export function prepareWrites<TContext>(
   const open = async (
     proposal: Proposal,
     context: TContext
-  ): Promise<Opened | Answer> => {
+  ): Promise<Opened | ApplyOutput> => {
     const definition = definitions.get(proposal.tool)?.definition
     if (!definition) {
       return refused("invalid", "This proposal was not made by this server.")
@@ -315,8 +319,8 @@ export function prepareWrites<TContext>(
       )
     }
     const user = await attempt(() => userOf(context))
-    if ("answer" in user) {
-      return user.answer
+    if ("output" in user) {
+      return user.output
     }
     if (proposal.user !== user.value) {
       return refused("wrong-user", "This proposal was made for another user.")
@@ -332,8 +336,8 @@ export function prepareWrites<TContext>(
         context
       )
     )
-    if ("answer" in first) {
-      return first.answer
+    if ("output" in first) {
+      return first.output
     }
     if (!first.value) {
       return refused("used", "This change was already confirmed.")
@@ -346,7 +350,7 @@ export function prepareWrites<TContext>(
   const apply = async (
     { definition, proposal, user }: Opened,
     context: TContext
-  ): Promise<Answer> => {
+  ): Promise<ApplyOutput> => {
     const described = await attempt(async () => {
       const change = await definition.describe(proposal.input, context)
       if (!change) {
@@ -354,8 +358,8 @@ export function prepareWrites<TContext>(
       }
       return change
     })
-    if ("answer" in described) {
-      return described.answer
+    if ("output" in described) {
+      return described.output
     }
     const change = described.value
     if (!startsFrom(proposal.from, change)) {
@@ -367,7 +371,7 @@ export function prepareWrites<TContext>(
           error: new ProposalRefusedError("stale", message),
           ok: false,
         },
-        result: answer(
+        result: approvalOutput(
           { change, status: "stale" },
           `${message}\nConfirming now would make this change:\n${formatChange(change)}`,
           fresh.meta
@@ -377,18 +381,18 @@ export function prepareWrites<TContext>(
     const written = await attempt(() =>
       definition.invoke(proposal.input, context)
     )
-    if ("answer" in written) {
-      return written.answer
+    if ("output" in written) {
+      return written.output
     }
     const refusal = formRefusal(written.value)
     return {
       outcome: { ok: true, result: written.value },
       result: refusal
-        ? answer(
+        ? approvalOutput(
             { message: refusal, status: "failed" },
             `The change was not saved: ${refusal}`
           )
-        : answer(
+        : approvalOutput(
             { change, status: "applied" },
             `Saved:\n${formatChange(change)}`
           ),
@@ -403,7 +407,7 @@ export function prepareWrites<TContext>(
       definition,
       jsonSchema,
       validate,
-    }: ReturnType<typeof schemaParts> & {
+    }: ReturnType<typeof toToolInputParts> & {
       definition: AgentWriteDefinition<TContext>
     }
   ) => {
@@ -437,7 +441,7 @@ export function prepareWrites<TContext>(
           ok: true,
           result: { change, proposalId: proposal.id },
         })
-        return answer(
+        return approvalOutput(
           { change, status: "proposed" },
           `Proposed, not saved:\n${formatChange(change)}\n\nThe user sees this change in a card with Confirm and Cancel. Nothing is saved until they confirm it there.`,
           proposal.meta
@@ -463,7 +467,7 @@ export function prepareWrites<TContext>(
       },
       async ({ input, startedAt }: CheckedInput) => {
         let proposal: Proposal | null = null
-        let done: Answer
+        let done: ApplyOutput
         // Every path ends in `ended`, so `onToolCall` sees each Confirm.
         try {
           proposal = await seal.open((input as { proposal: string }).proposal)

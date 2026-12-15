@@ -10,7 +10,7 @@ export type QueryHydrationBoundaryProps = {
   /**
    * Fills the server-side cache. Call each query through the same `queryOptions` factory the
    * browser uses, unchanged, so the entry has the key *and* the value the client would build.
-   * Use `fetchQuery` for a read the route cannot render without (`prefetchQuery` swallows
+   * Use `fetchQuery` for a query the route cannot render without (`prefetchQuery` swallows
    * failures); everything else can be `prefetchQuery`.
    */
   prefetch: (queryClient: QueryClient) => Promise<unknown>

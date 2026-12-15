@@ -30,7 +30,7 @@ is in [`data-management/queries`](../../apps/docs/content/docs/core-framework/da
 - **The gate opens for the whole subtree.** A suspense query under a filled `PrefetchedQueries` that
   was not prefetched runs its `queryFn` during the server render.
 - **`prefetchQuery` swallows failures**, leaving a gap that renders `errorFallback` on the server.
-  Use `fetchQuery` for a read the route can't render without.
+  Use `fetchQuery` for a query the route can't render without.
 - **Prefetch through the browser's own `queryOptions` factory, unchanged.** A spread with a replaced
   `queryFn` risks a different key or value, and the client refetches.
 - **The error boundary rethrows errors whose `digest` starts with `NEXT_`**, so `notFound()` and

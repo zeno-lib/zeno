@@ -146,10 +146,10 @@ the verified session's claims to Drizzle's RLS queries.
 ## Installation
 
 Install the database and Supabase packages in the package or app that owns your
-schema:
+schema, with Zod 4.5.3 or later, which `@zeno-lib/db/next` loads:
 
 ```npm
-pnpm add @zeno-lib/db @zeno-lib/supabase drizzle-orm@1.0.0-rc.6 postgres
+pnpm add @zeno-lib/db @zeno-lib/supabase drizzle-orm@1.0.0-rc.6 postgres zod
 pnpm add -D drizzle-kit@1.0.0-rc.6 dotenv
 ```
 

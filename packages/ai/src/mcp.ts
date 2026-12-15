@@ -6,11 +6,17 @@ import {
   OAuthErrorCode,
 } from "@modelcontextprotocol/server"
 import type { AgentQuery } from "./agent-tools.ts"
-import { checkAgentTools, schemaParts, toJsonText } from "./agent-tools.ts"
+import {
+  checkAgentTools,
+  toToolInputParts,
+  toToolOutputSchema,
+} from "./agent-tools.ts"
 import type { CheckedInput, McpToolCall } from "./mcp-call.ts"
 import { createCallReporting } from "./mcp-call.ts"
 import type { McpWriterContext, McpWrites } from "./mcp-writes.ts"
 import { prepareWrites } from "./mcp-writes.ts"
+import type { ToolOutput } from "./tool-output.ts"
+import { toToolOutput } from "./tool-output.ts"
 
 export type { ProposalRefusal } from "./approval-protocol.ts"
 export {
@@ -25,6 +31,7 @@ export {
   ProposalRefusedError,
   type UsedProposal,
 } from "./mcp-writes.ts"
+export { ToolOutputError } from "./tool-output.ts"
 
 export type McpRouteHandler = (request: Request) => Promise<Response>
 
@@ -40,7 +47,7 @@ export type McpRouteOptions<TContext> = {
    * Writes the user approves in an MCP Apps card before anything is written.
    * Each write becomes a tool that only proposes its change, and one app-only
    * `apply_change` tool applies a proposal the user confirmed. Needs a context
-   * with `claims.sub`. Leave it out to serve reads only.
+   * with `claims.sub`. Leave it out to serve queries only.
    */
   writes?: TContext extends McpWriterContext ? McpWrites<TContext> : never
   /**
@@ -67,14 +74,14 @@ export type McpRouteOptions<TContext> = {
    * Runs once after each `tools/call` of one of `tools`, of a write's propose
    * tool and of `apply_change`, with the caller's context: whether it
    * succeeded, failed, or was refused for invalid input. For an audit log,
-   * say: what to record from the call is yours to pick (from a paged read's
+   * say: what to record from the call is yours to pick (from a paged query's
    * result, `items.length` and `total`).
    *
-   * The call's answer waits for it, so a record is written before the client
+   * The call's output waits for it, so a record is written before the client
    * sees the result: on a serverless host, work left running after the
    * response may be frozen or dropped. Its time adds to every call's, so keep
    * it to one write and bound that write yourself (a statement timeout).
-   * Whatever it throws goes to `onError`, and the client's answer is the same.
+   * Whatever it throws goes to `onError`, and the client gets the same output.
    *
    * Not reported: a call naming a tool this route doesn't serve, which the MCP
    * SDK refuses before any of this route's code runs, and calls to the tools
@@ -105,10 +112,11 @@ const isUnauthenticated = (error: unknown) =>
  * then gets a fresh `McpServer` with one tool per definition, served by the MCP
  * SDK's `createMcpHandler`. It answers both the 2026-07-28 revision and the
  * 2025-era `initialize` handshake clients fall back to. A tool runs
- * `definition.invoke(input, context)`; its result is the JSON text of what the
- * read returned, and a thrown error becomes a tool error whose message the
- * model reads. `onToolCall` sees each call to these tools, its outcome and its
- * duration.
+ * `definition.invoke(input, context)` and answers what the query returned, as
+ * `structuredContent` and as JSON text. A query's `outputSchema` is listed, and
+ * an output it refuses fails with a `ToolOutputError`. A thrown error becomes a
+ * tool error whose message the model reads. `onToolCall` sees each call to
+ * these tools, its outcome and its duration.
  *
  * With `writes`, each write is served as a tool that writes nothing: it runs
  * `definition.describe` and returns the change for an MCP Apps card, with a
@@ -119,8 +127,9 @@ const isUnauthenticated = (error: unknown) =>
  * the model, but a plain MCP client lists it: every check is the server's.
  *
  * Throws when two tools share a name, a tool in `tools` writes, a write has no
- * `describeChange`, a schema can't describe itself as JSON Schema, or
- * `writes.secret` is shorter than 32 characters.
+ * `describeChange`, a schema doesn't implement Standard JSON Schema or has a
+ * part it can't express, such as a `Date`, or `writes.secret` is shorter than
+ * 32 characters.
  */
 export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
   DELETE: McpRouteHandler
@@ -142,10 +151,12 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
   const writes =
     options.writes &&
     prepareWrites(tools, options.writes as McpWrites<TContext>)
-  // Once per route: `schemaParts` checks the schema and keeps its JSON Schema.
-  const reads = tools.map(({ definition }) => ({
+  // Once per route, not per request.
+  const queries = tools.map(({ definition }) => ({
     definition,
-    ...schemaParts(definition),
+    // Its check lets every output through: `toToolOutput` checked it already.
+    outputSchema: toToolOutputSchema(definition),
+    ...toToolInputParts(definition),
   }))
 
   const buildServer = async (context: TContext) => {
@@ -155,7 +166,7 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
     )
     const reporting = createCallReporting(context, onToolCall, onError)
     const { ended, schema } = reporting
-    for (const { definition, jsonSchema, validate } of reads) {
+    for (const { definition, jsonSchema, outputSchema, validate } of queries) {
       const toolName = definition.name
       server.registerTool(
         toolName,
@@ -163,19 +174,23 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
           annotations: { openWorldHint: false, readOnlyHint: true },
           description: definition.description,
           inputSchema: schema(toolName, jsonSchema, validate),
+          outputSchema,
         },
         async ({ input, parsed, startedAt }: CheckedInput) => {
-          let value: unknown
-          let text: string
+          let result: unknown
+          let toolOutput: ToolOutput
           try {
-            value = await definition.invoke(input, context)
-            text = toJsonText(value)
+            result = await definition.invoke(input, context)
+            toolOutput = await toToolOutput(definition, result)
           } catch (error) {
             await ended(toolName, parsed, startedAt, { error, ok: false })
             throw error
           }
-          await ended(toolName, parsed, startedAt, { ok: true, result: value })
-          return { content: [{ text, type: "text" as const }] }
+          await ended(toolName, parsed, startedAt, { ok: true, result })
+          return {
+            content: [{ text: toolOutput.text, type: "text" as const }],
+            structuredContent: toolOutput.value,
+          }
         }
       )
     }
