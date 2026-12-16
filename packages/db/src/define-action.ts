@@ -442,13 +442,12 @@ function bindDefinition<TContext extends ActionContext<unknown>>(
       kind === "query" ? readOnlyContext : (context: TContext) => context
     const describeChange = kind === "query" ? undefined : options.describeChange
     const describe = async (input: unknown, context: TContext) => {
-      if (!describeChange) {
-        return null
-      }
       const parsed = await parse(options.schema, input)
       const readOnly = readOnlyContext(context)
       await assertAllowed(allow, parsed, readOnly)
-      return describeChange(readOnly.db, parsed, readOnly)
+      return describeChange
+        ? describeChange(readOnly.db, parsed, readOnly)
+        : null
     }
 
     return withDefinition(

@@ -366,6 +366,20 @@ describe("allow", () => {
     expect(describeChange).not.toHaveBeenCalled()
   })
 
+  it("definition.describe refuses when allow is false, even without describeChange", async () => {
+    const action = createDefineAction(getContext)({
+      allow: () => false,
+      description: "Write one row.",
+      name: "write_row",
+      run: vi.fn(),
+      schema,
+    })
+
+    await expect(
+      action.definition.describe({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(ActionNotAllowedError)
+  })
+
   it("an async allow is awaited", async () => {
     const run = vi.fn()
     const action = createDefineAction(getContext)({
