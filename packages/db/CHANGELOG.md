@@ -1,5 +1,13 @@
 # @zeno-lib/db
 
+## 0.23.0
+
+### Minor Changes
+
+- 06cd75d: `defineAction` and `defineFormAction` take an `allow` check, run on every path before the handler.
+  
+  `definition.describe` now always parses its input and runs `allow`, so invalid input throws even for an action without `describeChange`, where it used to resolve `null`.
+
 ## 0.22.0
 
 ### Minor Changes
