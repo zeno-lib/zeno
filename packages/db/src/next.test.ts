@@ -366,6 +366,26 @@ describe("allow", () => {
     expect(describeChange).not.toHaveBeenCalled()
   })
 
+  it("definition.describe hands allow the read-only context", async () => {
+    const readOnly = { db: { name: "read-only-db" } }
+    const allow = vi.fn(() => true)
+    const action = bindAction(
+      getContext,
+      () => readOnly
+    )({
+      allow,
+      describeChange: () => ({ changes: [], entity: "Row" }),
+      description: "Write one row.",
+      name: "write_row",
+      run: vi.fn(),
+      schema,
+    })
+
+    await action.definition.describe({ title: "a" }, context)
+
+    expect(allow).toHaveBeenCalledWith(readOnly.db, { title: "a" }, readOnly)
+  })
+
   it("definition.describe refuses when allow is false, even without describeChange", async () => {
     const action = createDefineAction(getContext)({
       allow: () => false,

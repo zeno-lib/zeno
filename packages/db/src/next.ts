@@ -40,6 +40,7 @@ export type {
   ActionOptions,
   ActionSchema,
   ActionValue,
+  AllowOption,
   ChangeDescription,
   ChangeValue,
   DefineAction,

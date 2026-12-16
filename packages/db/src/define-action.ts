@@ -195,8 +195,9 @@ export interface QueryDefinition<
 
 /**
  * `QueryDefinition` for a write. A write always needs the user's approval:
- * `describe` parses the input as `invoke` would, then resolves to what
- * `describeChange` reads, or `null` without one.
+ * `describe` parses the input as `invoke` would, runs `allow` on the
+ * read-only context (throwing an `ActionNotAllowedError` on `false`), then
+ * resolves to what `describeChange` reads, or `null` without one.
  */
 export interface ActionDefinition<
   TContext extends ActionContext<unknown>,
@@ -215,7 +216,8 @@ export interface ActionDefinition<
 
 /**
  * `ActionDefinition` for a form write: `invoke` resolves to an `ActionResult`,
- * and `describe` throws a `FieldValidationError` for input the schema refuses.
+ * and `describe` throws a `FieldValidationError` for input the schema refuses,
+ * and an `ActionNotAllowedError` when `allow` refuses.
  */
 export interface FormActionDefinition<
   TContext extends ActionContext<unknown>,
@@ -592,16 +594,14 @@ function createFormRunner<
       return { error: toActionError(parsed.issues), ok: false }
     }
     const context = await getContext()
-    try {
-      await assertAllowed(allow, parsed.value, context)
-    } catch (error) {
-      if (error instanceof ActionNotAllowedError) {
-        return {
-          error: { fieldErrors: {}, formErrors: [error.message] },
-          ok: false,
-        }
+    if (allow && !(await allow(context.db, parsed.value, context))) {
+      return {
+        error: {
+          fieldErrors: {},
+          formErrors: [new ActionNotAllowedError().message],
+        },
+        ok: false,
       }
-      throw error
     }
 
     try {

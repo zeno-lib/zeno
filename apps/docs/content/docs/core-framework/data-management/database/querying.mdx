@@ -352,7 +352,7 @@ export const renamePostAction = defineFormAction({
   name: "rename_post",
   description: "Rename a post.",
   schema: z.object({ id: z.number().int(), title: z.string().min(1) }),
-  allow: (db, input, context) => isAdmin(context.claims),
+  allow: (_db, _input, { claims }) => isAdmin(claims),
   run: renamePost,
 })
 ```
@@ -364,7 +364,9 @@ The positional form takes it as a third argument:
   parsed input and the context. It returns a `boolean`, or a promise of one.
 - It runs after the input parses and the context resolves, and before `run`. A
   call whose input fails the schema never reaches it. `definition.invoke` runs
-  it the same way, and `definition.describe` runs it before `describeChange`.
+  it the same way. `definition.describe` runs it before `describeChange`, even
+  for an action without one, and hands it the read-only context (the one
+  `describeChange` gets) instead of the RLS-bound write `db`.
 - On `false`, `defineAction` throws an `ActionNotAllowedError` (exported from
   `@zeno-lib/db/next`), and `run` never runs. `defineFormAction` resolves to
   `{ ok: false, error: { fieldErrors: {}, formErrors: ["This action is not allowed"] } }`
