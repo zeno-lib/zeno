@@ -338,6 +338,38 @@ transaction back before `defineFormAction` converts it. On the client,
 `defineAction` still throws. Use it for an action whose errors no form renders
 (a delete button, a toggle).
 
+### Allowing an action
+
+RLS decides which rows a caller can write. When a table's policies let more
+people write than an action should, give the action an `allow` check:
+
+```typescript title="app/posts/actions.ts"
+"use server"
+
+import { isAdmin } from "@/lib/permissions"
+
+export const renamePostAction = defineFormAction({
+  name: "rename_post",
+  description: "Rename a post.",
+  schema: z.object({ id: z.number().int(), title: z.string().min(1) }),
+  allow: (db, input, context) => isAdmin(context.claims),
+  run: renamePost,
+})
+```
+
+The positional form takes it as a third argument:
+`defineAction(schema, handler, { allow })`. `defineQuery` takes no `allow`.
+
+- `allow(db, input, context)` gets what `run` gets: the RLS-bound `db`, the
+  parsed input and the context. It returns a `boolean`, or a promise of one.
+- It runs after the input parses and the context resolves, and before `run`. A
+  call whose input fails the schema never reaches it. `definition.invoke` runs
+  it the same way, and `definition.describe` runs it before `describeChange`.
+- On `false`, `defineAction` throws an `ActionNotAllowedError` (exported from
+  `@zeno-lib/db/next`), and `run` never runs. `defineFormAction` resolves to
+  `{ ok: false, error: { fieldErrors: {}, formErrors: ["This action is not allowed"] } }`
+  instead.
+
 ### Reads through a query route
 
 The browser runs server actions **one at a time**: Next.js queues each call

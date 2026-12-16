@@ -33,6 +33,7 @@ export {
 } from "./action-result.ts"
 export { SessionRevokedError, UnauthenticatedError } from "./clients.ts"
 export type {
+  ActionAllow,
   ActionContext,
   ActionDefinition,
   ActionHandler,
@@ -54,6 +55,7 @@ export type {
   QueryDefinition,
   QueryOptions,
 } from "./define-action.ts"
+export { ActionNotAllowedError } from "./define-action.ts"
 export type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
 
 /** The only part of a Supabase client the request context reads. */
