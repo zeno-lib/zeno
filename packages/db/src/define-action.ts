@@ -78,15 +78,23 @@ export type DescribeChange<TContext extends ActionContext<unknown>, TOutput> = (
  * `false` to refuse: `defineAction` then throws an `ActionNotAllowedError` and
  * `defineFormAction` resolves to a form error.
  */
-export type ActionAllow<TContext extends ActionContext<unknown>, TOutput> = (
+export type AllowAction<TContext extends ActionContext<unknown>, TOutput> = (
   db: TContext["db"],
   input: TOutput,
   context: TContext
 ) => boolean | Promise<boolean>
 
-/** The third argument of the positional `defineAction` and `defineFormAction`. */
-export interface AllowOption<TContext extends ActionContext<unknown>, TOutput> {
-  allow?: ActionAllow<TContext, TOutput>
+/**
+ * The handler of a positional `defineAction` or `defineFormAction` with an
+ * `allow` check: `run` is the function the plain form takes.
+ */
+export interface GuardedActionHandler<
+  TContext extends ActionContext<unknown>,
+  TOutput,
+  TResult,
+> {
+  allow: AllowAction<TContext, TOutput>
+  run: ActionHandler<TContext, TOutput, TResult>
 }
 
 /** What a refused write throws, or a form action turns into a form error. */
@@ -98,7 +106,7 @@ export class ActionNotAllowedError extends Error {
 }
 
 async function assertAllowed<TContext extends ActionContext<unknown>, TOutput>(
-  allow: ActionAllow<TContext, TOutput> | undefined,
+  allow: AllowAction<TContext, TOutput> | undefined,
   input: TOutput,
   context: TContext
 ) {
@@ -150,7 +158,7 @@ export interface ActionOptions<
   TOutput,
   TResult,
 > extends QueryOptions<TContext, TInput, TOutput, TResult> {
-  allow?: ActionAllow<TContext, TOutput>
+  allow?: AllowAction<TContext, TOutput>
   describeChange?: DescribeChange<TContext, TOutput>
 }
 
@@ -161,7 +169,7 @@ export interface FormActionOptions<
   TOutput,
   TResult,
 > {
-  allow?: ActionAllow<TContext, TOutput>
+  allow?: AllowAction<TContext, TOutput>
   describeChange?: DescribeChange<TContext, TOutput>
   description: string
   name: string
@@ -267,14 +275,16 @@ export type Described<TDefinition extends { describeChange?: unknown }> =
  * `defineAction({ name, description, schema, run, describeChange })` returns
  * the same action, with an `ActionDefinition` on its `definition` key.
  *
- * Either form takes an `allow` check (the positional form as a third
- * argument), which runs after the parse and before the handler.
+ * Either form takes an `allow` check, which runs after the parse and before
+ * the handler. The positional form takes it with its handler:
+ * `defineAction(schema, { allow, run })`.
  */
 export interface DefineAction<TContext extends ActionContext<unknown>> {
   <TInput, TOutput, TResult>(
     schema: ActionSchema<TInput, TOutput>,
-    handler: ActionHandler<TContext, TOutput, TResult>,
-    options?: AllowOption<TContext, TOutput>
+    handler:
+      | ActionHandler<TContext, TOutput, TResult>
+      | GuardedActionHandler<TContext, TOutput, TResult>
   ): (input: TInput) => Promise<ActionValue<TResult>>
   <TInput, TOutput, TResult>(
     options: ActionOptions<TContext, TInput, TOutput, TResult> & {
@@ -345,8 +355,8 @@ function withDefinition<TFunction extends object, TDefinition>(
   }) as Defined<TFunction, TDefinition>
 }
 
-// Parse, then resolve the context, then check `allow`, then run: the order both the export and
-// `invoke` follow.
+// Parse, then resolve the context, then check `allow`, then run: the order both
+// the export and `invoke` follow.
 function createRunner<
   TContext extends ActionContext<unknown>,
   TOutput,
@@ -354,7 +364,7 @@ function createRunner<
 >(
   schema: ActionSchema<unknown, TOutput>,
   handler: ActionHandler<TContext, TOutput, TResult>,
-  allow?: ActionAllow<TContext, TOutput>
+  allow?: AllowAction<TContext, TOutput>
 ) {
   return async (
     input: unknown,
@@ -407,7 +417,7 @@ function bindDefinition<TContext extends ActionContext<unknown>>(
   const createRun = RUNNERS[kind] as (
     schema: AnySchema,
     handler: ActionHandler<TContext, unknown, unknown>,
-    allow?: ActionAllow<TContext, unknown>
+    allow?: AllowAction<TContext, unknown>
   ) => (
     input: unknown,
     getContext: () => TContext | Promise<TContext>
@@ -416,15 +426,16 @@ function bindDefinition<TContext extends ActionContext<unknown>>(
 
   return (
     schemaOrOptions: AnySchema | AnyOptions<TContext>,
-    handler?: ActionHandler<TContext, unknown, unknown>,
-    positional?: AllowOption<TContext, unknown>
+    handler?:
+      | ActionHandler<TContext, unknown, unknown>
+      | GuardedActionHandler<TContext, unknown, unknown>
   ) => {
     if (handler) {
-      const run = createRun(
-        schemaOrOptions as AnySchema,
-        handler,
-        positional?.allow
-      )
+      const schema = schemaOrOptions as AnySchema
+      const run =
+        typeof handler === "function"
+          ? createRun(schema, handler)
+          : createRun(schema, handler.run, handler.allow)
       return (input: unknown) => run(input, getContext)
     }
 
@@ -539,8 +550,9 @@ type FormActionSchemaResult<TOutput> =
 export interface DefineFormAction<TContext extends ActionContext<unknown>> {
   <TInput, TOutput, TResult>(
     schema: FormActionSchema<TInput, TOutput>,
-    handler: ActionHandler<TContext, TOutput, TResult>,
-    options?: AllowOption<TContext, TOutput>
+    handler:
+      | ActionHandler<TContext, TOutput, TResult>
+      | GuardedActionHandler<TContext, TOutput, TResult>
   ): (input: TInput) => Promise<ActionResult<Awaited<TResult>>>
   <TInput, TOutput, TResult>(
     options: FormActionOptions<TContext, TInput, TOutput, TResult> & {
@@ -583,7 +595,7 @@ function createFormRunner<
 >(
   schema: FormActionSchema<unknown, TOutput>,
   handler: ActionHandler<TContext, TOutput, TResult>,
-  allow?: ActionAllow<TContext, TOutput>
+  allow?: AllowAction<TContext, TOutput>
 ) {
   return async (
     input: unknown,

@@ -226,14 +226,20 @@ test("allow's input is the schema's output, and it must return a boolean", () =>
     run: () => null,
     schema,
   })
-  defineFormAction(schema, () => null, {
+  const guarded = defineFormAction(schema, {
     allow: (_db, input) => {
       expectTypeOf(input).toEqualTypeOf<{ id: number }>()
       return true
     },
+    run: (_db, input) => {
+      expectTypeOf(input).toEqualTypeOf<{ id: number }>()
+      return input.id
+    },
   })
-  defineAction(schema, () => null, {
+  expectTypeOf(guarded).returns.resolves.toEqualTypeOf<ActionResult<number>>()
+  defineAction(schema, {
     // @ts-expect-error allow must return a boolean
     allow: () => "yes",
+    run: () => null,
   })
 })

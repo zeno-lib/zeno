@@ -416,13 +416,15 @@ describe("allow", () => {
     expect(run).not.toHaveBeenCalled()
   })
 
-  it("the positional form takes allow as its third argument", async () => {
+  it("the positional form takes allow beside its handler", async () => {
     const run = vi.fn()
-    const action = createDefineAction(getContext)(schema, run, {
+    const action = createDefineAction(getContext)(schema, {
       allow: () => false,
+      run,
     })
-    const formAction = createDefineFormAction(getContext)(schema, run, {
+    const formAction = createDefineFormAction(getContext)(schema, {
       allow: () => false,
+      run,
     })
 
     await expect(action({ title: "a" })).rejects.toBeInstanceOf(

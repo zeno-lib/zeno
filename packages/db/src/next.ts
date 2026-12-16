@@ -33,14 +33,13 @@ export {
 } from "./action-result.ts"
 export { SessionRevokedError, UnauthenticatedError } from "./clients.ts"
 export type {
-  ActionAllow,
   ActionContext,
   ActionDefinition,
   ActionHandler,
   ActionOptions,
   ActionSchema,
   ActionValue,
-  AllowOption,
+  AllowAction,
   ChangeDescription,
   ChangeValue,
   DefineAction,
@@ -52,6 +51,7 @@ export type {
   FormActionDefinition,
   FormActionOptions,
   FormActionSchema,
+  GuardedActionHandler,
   PagedQueryOptions,
   QueryDefinition,
   QueryOptions,

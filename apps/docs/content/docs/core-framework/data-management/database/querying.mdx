@@ -357,8 +357,8 @@ export const renamePostAction = defineFormAction({
 })
 ```
 
-The positional form takes it as a third argument:
-`defineAction(schema, handler, { allow })`. `defineQuery` takes no `allow`.
+The positional form takes it with its handler:
+`defineAction(schema, { allow, run })`. `defineQuery` takes no `allow`.
 
 - `allow(db, input, context)` gets what `run` gets: the RLS-bound `db`, the
   parsed input and the context. It returns a `boolean`, or a promise of one.
