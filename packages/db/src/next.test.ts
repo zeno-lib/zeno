@@ -16,7 +16,11 @@ import {
   createDefineQuery as bindQuery,
 } from "./define-action.ts"
 import type { BearerOptions, ClaimsSource, SessionSource } from "./next.ts"
-import { createRequestDb, UnauthenticatedError } from "./next.ts"
+import {
+  ActionNotAllowedError,
+  createRequestDb,
+  UnauthenticatedError,
+} from "./next.ts"
 
 // No database: the RLS client factory is replaced by a stub that returns a
 // marker object, so nothing here builds a pool or opens a connection. What
@@ -253,6 +257,181 @@ describe("defineFormAction", () => {
 
     expect(JSON.parse(JSON.stringify(failure))).toEqual(failure)
     expect(JSON.parse(JSON.stringify(success))).toEqual(success)
+  })
+})
+
+describe("allow", () => {
+  const schema = z.object({ title: z.string().trim().min(1, "Required") })
+  const context = { db: { name: "db" } }
+  const getContext = () => Promise.resolve(context)
+  const refused = {
+    error: { fieldErrors: {}, formErrors: ["This action is not allowed"] },
+    ok: false,
+  }
+
+  it("an action without allow runs", async () => {
+    const run = vi.fn(() => "done")
+    const action = createDefineAction(getContext)({
+      description: "Write one row.",
+      name: "write_row",
+      run,
+      schema,
+    })
+
+    await expect(action({ title: "a" })).resolves.toBe("done")
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it("allow false makes defineAction throw ActionNotAllowedError and never runs the handler", async () => {
+    const run = vi.fn()
+    const action = createDefineAction(getContext)({
+      allow: () => false,
+      description: "Write one row.",
+      name: "write_row",
+      run,
+      schema,
+    })
+
+    await expect(action({ title: "a" })).rejects.toBeInstanceOf(
+      ActionNotAllowedError
+    )
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("allow false makes defineFormAction resolve to a form error", async () => {
+    const run = vi.fn()
+    const action = createDefineFormAction(getContext)({
+      allow: () => false,
+      description: "Write one row.",
+      name: "write_row",
+      run,
+      schema,
+    })
+
+    await expect(action({ title: "a" })).resolves.toEqual(refused)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("allow receives the parsed input and the context", async () => {
+    const allow = vi.fn(() => true)
+    const action = createDefineAction(getContext)({
+      allow,
+      description: "Write one row.",
+      name: "write_row",
+      run: () => null,
+      schema,
+    })
+
+    await action({ title: "  a  " })
+
+    expect(allow).toHaveBeenCalledWith(context.db, { title: "a" }, context)
+  })
+
+  it("never calls allow after a failed parse", async () => {
+    const allow = vi.fn(() => true)
+    const action = createDefineFormAction(getContext)({
+      allow,
+      description: "Write one row.",
+      name: "write_row",
+      run: vi.fn(),
+      schema,
+    })
+
+    await expect(action({ title: " " })).resolves.toEqual({
+      error: { fieldErrors: { title: ["Required"] }, formErrors: [] },
+      ok: false,
+    })
+    expect(allow).not.toHaveBeenCalled()
+  })
+
+  it("definition.invoke and definition.describe refuse when allow is false", async () => {
+    const run = vi.fn()
+    const describeChange = vi.fn()
+    const action = createDefineAction(getContext)({
+      allow: () => false,
+      describeChange,
+      description: "Write one row.",
+      name: "write_row",
+      run,
+      schema,
+    })
+
+    await expect(
+      action.definition.invoke({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(ActionNotAllowedError)
+    await expect(
+      action.definition.describe({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(ActionNotAllowedError)
+    expect(run).not.toHaveBeenCalled()
+    expect(describeChange).not.toHaveBeenCalled()
+  })
+
+  it("definition.describe hands allow the read-only context", async () => {
+    const readOnly = { db: { name: "read-only-db" } }
+    const allow = vi.fn(() => true)
+    const action = bindAction(
+      getContext,
+      () => readOnly
+    )({
+      allow,
+      describeChange: () => ({ changes: [], entity: "Row" }),
+      description: "Write one row.",
+      name: "write_row",
+      run: vi.fn(),
+      schema,
+    })
+
+    await action.definition.describe({ title: "a" }, context)
+
+    expect(allow).toHaveBeenCalledWith(readOnly.db, { title: "a" }, readOnly)
+  })
+
+  it("definition.describe refuses when allow is false, even without describeChange", async () => {
+    const action = createDefineAction(getContext)({
+      allow: () => false,
+      description: "Write one row.",
+      name: "write_row",
+      run: vi.fn(),
+      schema,
+    })
+
+    await expect(
+      action.definition.describe({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(ActionNotAllowedError)
+  })
+
+  it("an async allow is awaited", async () => {
+    const run = vi.fn()
+    const action = createDefineAction(getContext)({
+      allow: () => Promise.resolve(false),
+      description: "Write one row.",
+      name: "write_row",
+      run,
+      schema,
+    })
+
+    await expect(action({ title: "a" })).rejects.toBeInstanceOf(
+      ActionNotAllowedError
+    )
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("the positional form takes allow beside its handler", async () => {
+    const run = vi.fn()
+    const action = createDefineAction(getContext)(schema, {
+      allow: () => false,
+      run,
+    })
+    const formAction = createDefineFormAction(getContext)(schema, {
+      allow: () => false,
+      run,
+    })
+
+    await expect(action({ title: "a" })).rejects.toBeInstanceOf(
+      ActionNotAllowedError
+    )
+    await expect(formAction({ title: "a" })).resolves.toEqual(refused)
+    expect(run).not.toHaveBeenCalled()
   })
 })
 

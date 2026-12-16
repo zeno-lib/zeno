@@ -210,3 +210,36 @@ test("a positional action carries no definition", () => {
   // @ts-expect-error: only the object form has one
   expectTypeOf(action.definition).toBeUnknown()
 })
+
+test("allow's input is the schema's output, and it must return a boolean", () => {
+  const schema = z.object({ id: z.string().transform(Number) })
+
+  defineAction({
+    allow: (db, input, context) => {
+      expectTypeOf(db).toEqualTypeOf<DrizzleClient>()
+      expectTypeOf(input).toEqualTypeOf<{ id: number }>()
+      expectTypeOf(context.claims).toEqualTypeOf<JwtPayload>()
+      return Promise.resolve(true)
+    },
+    description: "Write one row.",
+    name: "write_row",
+    run: () => null,
+    schema,
+  })
+  const guarded = defineFormAction(schema, {
+    allow: (_db, input) => {
+      expectTypeOf(input).toEqualTypeOf<{ id: number }>()
+      return true
+    },
+    run: (_db, input) => {
+      expectTypeOf(input).toEqualTypeOf<{ id: number }>()
+      return input.id
+    },
+  })
+  expectTypeOf(guarded).returns.resolves.toEqualTypeOf<ActionResult<number>>()
+  defineAction(schema, {
+    // @ts-expect-error allow must return a boolean
+    allow: () => "yes",
+    run: () => null,
+  })
+})
