@@ -31,17 +31,17 @@
     "@zeno-lib/supabase": "workspace:^"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@zeno-lib/test": "workspace:*",
     "@zeno-lib/typescript": "workspace:^",
     "@zeno-lib/ui": "workspace:^",
-    "next": "^16.5.1",
+    "next": "^16.5.2",
     "sonner": "^2.0.8",
-    "tsdown": "^0.23.9",
+    "tsdown": "^0.23.10",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2",
     "zod": "^4.6.7"
   },

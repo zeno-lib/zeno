@@ -71,9 +71,9 @@
     "types:check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@supabase/supabase-js": "2.120.0",
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@supabase/supabase-js": "2.120.1",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@zeno-lib/schema": "workspace:*",
     "@zeno-lib/test": "workspace:*",
     "@zeno-lib/typescript": "workspace:^",
@@ -82,10 +82,10 @@
     "drizzle-orm": "1.0.0-rc.6",
     "postgres": "4.3.0",
     "react": "^19.3.1",
-    "supabase": "3.5.0",
-    "tsdown": "^0.23.9",
+    "supabase": "3.6.0",
+    "tsdown": "^0.23.10",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2",
     "zod": "^4.6.7"
   },

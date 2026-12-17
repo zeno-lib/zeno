@@ -13,10 +13,10 @@
     "@zeno-lib/forms": "workspace:*",
     "@zeno-lib/ui": "workspace:*",
     "fumadocs-core": "16.20.1",
-    "fumadocs-mdx": "16.0.1",
+    "fumadocs-mdx": "16.1.4",
     "fumadocs-ui": "16.20.1",
-    "lucide-react": "^1.89.0",
-    "next": "16.5.1",
+    "lucide-react": "^1.93.0",
+    "next": "16.5.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.3",
@@ -25,11 +25,11 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
     "@types/mdx": "^2.0.14",
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@zeno-lib/typescript": "workspace:^",
-    "postcss": "^8.5.34",
+    "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2"
   }

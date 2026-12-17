@@ -41,8 +41,7 @@ export interface AgentWriteDefinition<TContext>
 }
 
 export type AgentDefinition<TContext> =
-  | AgentQueryDefinition<TContext>
-  | AgentWriteDefinition<TContext>
+  AgentQueryDefinition<TContext> | AgentWriteDefinition<TContext>
 
 /**
  * An object-form export from `@zeno-lib/db/next`, as a tool list holds it. A

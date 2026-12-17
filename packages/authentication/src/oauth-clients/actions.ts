@@ -14,8 +14,7 @@ import { canManageOAuthClients } from "./access"
  * URI, say) is the one the admin needs.
  */
 export type OAuthClientsResult<TData> =
-  | { data: TData; ok: true }
-  | { error: string; ok: false }
+  { data: TData; ok: true } | { error: string; ok: false }
 
 /** A registered client, without its secret, which Auth returns only once. */
 export type OAuthClientSummary = Pick<
