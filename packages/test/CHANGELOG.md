@@ -1,5 +1,11 @@
 # @zeno-lib/test
 
+## 0.2.4
+
+### Patch Changes
+
+- 0dea81b: Update `@testing-library/user-event` to 14.6.15 and `jsdom` to 31.3.0.
+
 ## 0.2.3
 
 ### Patch Changes
