@@ -30,15 +30,15 @@
     "types:check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@zeno-lib/test": "workspace:^",
     "@zeno-lib/typescript": "workspace:^",
     "nuqs": "^2.10.3",
     "react": "^19.3.1",
-    "tsdown": "^0.23.9",
+    "tsdown": "^0.23.10",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   },
   "peerDependencies": {

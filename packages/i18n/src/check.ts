@@ -109,8 +109,7 @@ function messageKeys(messages: Messages, prefix = ""): string[] {
 const BOM = /^\uFEFF/u
 
 type LocaleFile =
-  | { ok: true; keys: Set<string> }
-  | { ok: false; reason: string }
+  { ok: true; keys: Set<string> } | { ok: false; reason: string }
 
 function readLocaleFile(file: string): LocaleFile {
   let parsed: unknown

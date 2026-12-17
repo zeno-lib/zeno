@@ -8,8 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 // One recorded step of a chained call: `db.select` is a get, the following `()`
 // is an apply.
 type AsUserChainStep =
-  | { kind: "get"; prop: PropertyKey }
-  | { kind: "apply"; args: unknown[] }
+  { kind: "get"; prop: PropertyKey } | { kind: "apply"; args: unknown[] }
 
 // Walk the recorded chain against the live transaction `tx`, tracking the
 // receiver so methods are invoked with the right `this`. Returns whatever the

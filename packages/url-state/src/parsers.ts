@@ -45,8 +45,7 @@ type QueryStateParser = ParserMap[string]
 
 /** A state's parser, or its URL key and parser when the URL names it apart. */
 type QueryStateField =
-  | QueryStateParser
-  | readonly [urlKey: string, parser: QueryStateParser]
+  QueryStateParser | readonly [urlKey: string, parser: QueryStateParser]
 
 type FieldParsers<Fields extends Record<string, QueryStateField>> = {
   [Name in keyof Fields]: Fields[Name] extends readonly [
