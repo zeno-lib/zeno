@@ -28,6 +28,7 @@
   opacity: var(--nd-nav-hide-progress, 0);
 }
 
-#nd-sidebar > div:first-child > button[data-state] {
+/* The header tabs replace the sidebar's root folder dropdown. */
+#nd-sidebar > div:first-child > button[aria-haspopup]:not([data-search-full]) {
   display: none;
 }
