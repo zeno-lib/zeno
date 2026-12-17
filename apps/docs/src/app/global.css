@@ -29,6 +29,6 @@
 }
 
 /* The header tabs replace the sidebar's root folder dropdown. */
-#nd-sidebar > div:first-child > button:not([data-search-full]) {
+#nd-sidebar > div:first-child > button[aria-haspopup]:not([data-search-full]) {
   display: none;
 }

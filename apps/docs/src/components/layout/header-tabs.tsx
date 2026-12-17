@@ -4,7 +4,6 @@ import { cn } from "@zeno-lib/ui/lib/utils"
 import { Tabs, TabsList, TabsTrigger } from "@zeno-lib/ui/tabs"
 import { Link, usePathname } from "fumadocs-core/framework"
 import { getSidebarTabs } from "fumadocs-ui/components/sidebar/tabs"
-import { useTreePath } from "fumadocs-ui/contexts/tree"
 import { isLayoutTabActive } from "fumadocs-ui/layouts/shared"
 import { useMemo } from "react"
 import { source } from "@/lib/source"
@@ -12,10 +11,12 @@ import { source } from "@/lib/source"
 export function DocsLayoutHeaderTabs() {
   const tabs = useMemo(() => getSidebarTabs(source.getPageTree()), [])
   const pathname = usePathname()
-  const path = useTreePath()
+  // `getSidebarTabs` gives each tab its `urls` and no `$folder`, so matching
+  // reads the pathname and never the tree path, which is empty out here, past
+  // `DocsLayout`'s tree provider.
   const selected = useMemo(
-    () => tabs.findLast((tab) => isLayoutTabActive(tab, path, pathname)),
-    [tabs, path, pathname]
+    () => tabs.findLast((tab) => isLayoutTabActive(tab, [], pathname)),
+    [tabs, pathname]
   )
 
   return (
