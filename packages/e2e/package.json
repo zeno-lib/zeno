@@ -40,14 +40,14 @@
     "verify-deps": "node ./dist/cli.mjs verify-deps"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
-    "@types/node": "^26.6.11",
+    "@playwright/test": "1.66.0",
+    "@types/node": "^26.6.12",
     "@zeno-lib/docs": "workspace:*",
     "@zeno-lib/test": "workspace:*",
     "@zeno-lib/typescript": "workspace:^",
-    "tsdown": "^0.23.9",
+    "tsdown": "^0.23.10",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   },
   "peerDependencies": {

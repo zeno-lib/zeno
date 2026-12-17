@@ -51,14 +51,14 @@
   },
   "devDependencies": {
     "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.120.0",
-    "@types/node": "26.6.11",
+    "@supabase/supabase-js": "^2.120.1",
+    "@types/node": "26.6.12",
     "@zeno-lib/test": "workspace:*",
     "@zeno-lib/typescript": "workspace:^",
-    "next": "^16.5.1",
-    "tsdown": "^0.23.9",
+    "next": "^16.5.2",
+    "tsdown": "^0.23.10",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   },
   "peerDependencies": {
