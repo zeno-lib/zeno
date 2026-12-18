@@ -8,17 +8,17 @@ import {
 import { sql } from "drizzle-orm"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
-import { FieldValidationError } from "./action-result.ts"
-import type { ActionContext } from "./define-action.ts"
+import type { DefinitionContext } from "./definitions.ts"
 import {
-  createDefineAction as bindAction,
-  createDefineFormAction as bindFormAction,
+  createDefineFormMutation as bindFormMutation,
+  createDefineMutation as bindMutation,
   createDefineQuery as bindQuery,
-} from "./define-action.ts"
+} from "./definitions.ts"
+import { FieldValidationError } from "./form-mutation-result.ts"
 import type { BearerOptions, ClaimsSource, SessionSource } from "./next.ts"
 import {
-  ActionNotAllowedError,
   createRequestDb,
+  MutationNotAllowedError,
   UnauthenticatedError,
 } from "./next.ts"
 
@@ -78,20 +78,20 @@ beforeEach(() => {
   createSupabaseClientMock.mockClear()
 })
 
-// The builders with a read-only twin that changes nothing, for the tests that
-// are not about it.
+// The builders, with the context itself as their read-only context, for the
+// tests that are not about it.
 const asIs = <TContext>(context: TContext) => context
-const createDefineAction = <TContext extends ActionContext<unknown>>(
+const createDefineMutation = <TContext extends DefinitionContext<unknown>>(
   getContext: () => Promise<TContext>
-) => bindAction(getContext, asIs)
-const createDefineFormAction = <TContext extends ActionContext<unknown>>(
+) => bindMutation(getContext, asIs)
+const createDefineFormMutation = <TContext extends DefinitionContext<unknown>>(
   getContext: () => Promise<TContext>
-) => bindFormAction(getContext, asIs)
-const createDefineQuery = <TContext extends ActionContext<unknown>>(
+) => bindFormMutation(getContext, asIs)
+const createDefineQuery = <TContext extends DefinitionContext<unknown>>(
   getContext: () => Promise<TContext>
 ) => bindQuery(getContext, asIs)
 
-describe("defineAction", () => {
+describe("defineMutation", () => {
   const schema = z.object({ id: z.number().int().positive() }).strict()
 
   it("parses the input, then calls the handler with db, parsed input and context", async () => {
@@ -101,23 +101,23 @@ describe("defineAction", () => {
       Promise.resolve(`${db.name}:${input.id}`)
     )
 
-    const action = createDefineAction(getContext)(schema, handler)
+    const mutation = createDefineMutation(getContext)(schema, handler)
 
-    await expect(action({ id: 7 })).resolves.toBe("db:7")
+    await expect(mutation({ id: 7 })).resolves.toBe("db:7")
     expect(handler).toHaveBeenCalledWith(context.db, { id: 7 }, context)
   })
 
   it("resolves to null when the handler resolves to undefined", async () => {
-    const action = createDefineAction(() => Promise.resolve({ db: {} }))(
+    const mutation = createDefineMutation(() => Promise.resolve({ db: {} }))(
       schema,
       () => Promise.resolve(undefined)
     )
 
-    await expect(action({ id: 1 })).resolves.toBeNull()
+    await expect(mutation({ id: 1 })).resolves.toBeNull()
   })
 
   it("keeps a falsy result other than undefined", async () => {
-    const define = createDefineAction(() => Promise.resolve({ db: {} }))
+    const define = createDefineMutation(() => Promise.resolve({ db: {} }))
 
     await expect(define(schema, () => 0)({ id: 1 })).resolves.toBe(0)
     await expect(define(schema, () => false)({ id: 1 })).resolves.toBe(false)
@@ -126,12 +126,12 @@ describe("defineAction", () => {
 
   it("hands the handler the claims for authorship", async () => {
     const context = { claims: { sub: "user-1" }, db: {} }
-    const action = createDefineAction(() => Promise.resolve(context))(
+    const mutation = createDefineMutation(() => Promise.resolve(context))(
       schema,
       (_db, input, { claims: { sub } }) => ({ createdBy: sub, ...input })
     )
 
-    await expect(action({ id: 1 })).resolves.toEqual({
+    await expect(mutation({ id: 1 })).resolves.toEqual({
       createdBy: "user-1",
       id: 1,
     })
@@ -140,25 +140,27 @@ describe("defineAction", () => {
   it("rejects invalid input before resolving the context or calling the handler", async () => {
     const getContext = vi.fn(() => Promise.resolve({ db: {} }))
     const handler = vi.fn()
-    const action = createDefineAction(getContext)(schema, handler)
+    const mutation = createDefineMutation(getContext)(schema, handler)
 
-    await expect(action({ id: -1 })).rejects.toBeInstanceOf(z.ZodError)
+    await expect(mutation({ id: -1 })).rejects.toBeInstanceOf(z.ZodError)
     expect(getContext).not.toHaveBeenCalled()
     expect(handler).not.toHaveBeenCalled()
   })
 
   it("propagates a context failure without calling the handler", async () => {
     const handler = vi.fn()
-    const action = createDefineAction(() =>
+    const mutation = createDefineMutation(() =>
       Promise.reject(new UnauthenticatedError())
     )(schema, handler)
 
-    await expect(action({ id: 1 })).rejects.toBeInstanceOf(UnauthenticatedError)
+    await expect(mutation({ id: 1 })).rejects.toBeInstanceOf(
+      UnauthenticatedError
+    )
     expect(handler).not.toHaveBeenCalled()
   })
 })
 
-describe("defineFormAction", () => {
+describe("defineFormMutation", () => {
   const schema = z.object({
     owners: z.array(
       z.object({ percentage: z.number().max(100, "At most 100") })
@@ -171,12 +173,12 @@ describe("defineFormAction", () => {
       (_db: { name: string }, input: z.output<typeof schema>) =>
         Promise.resolve(input.owners.length)
     )
-    const action = createDefineFormAction(() => Promise.resolve(context))(
+    const mutation = createDefineFormMutation(() => Promise.resolve(context))(
       schema,
       handler
     )
 
-    await expect(action({ owners: [{ percentage: 50 }] })).resolves.toEqual({
+    await expect(mutation({ owners: [{ percentage: 50 }] })).resolves.toEqual({
       data: 1,
       ok: true,
     })
@@ -190,10 +192,10 @@ describe("defineFormAction", () => {
   it("returns schema issues keyed by field name, before resolving the context", async () => {
     const getContext = vi.fn(() => Promise.resolve(context))
     const handler = vi.fn()
-    const action = createDefineFormAction(getContext)(schema, handler)
+    const mutation = createDefineFormMutation(getContext)(schema, handler)
 
     await expect(
-      action({ owners: [{ percentage: 10 }, { percentage: 150 }] })
+      mutation({ owners: [{ percentage: 10 }, { percentage: 150 }] })
     ).resolves.toEqual({
       error: {
         fieldErrors: { "owners[1].percentage": ["At most 100"] },
@@ -206,7 +208,7 @@ describe("defineFormAction", () => {
   })
 
   it("returns a FieldValidationError thrown by the handler in the same shape", async () => {
-    const action = createDefineFormAction(() => Promise.resolve(context))(
+    const mutation = createDefineFormMutation(() => Promise.resolve(context))(
       schema,
       () => {
         throw new FieldValidationError(
@@ -216,7 +218,7 @@ describe("defineFormAction", () => {
       }
     )
 
-    await expect(action({ owners: [{ percentage: 1 }] })).resolves.toEqual({
+    await expect(mutation({ owners: [{ percentage: 1 }] })).resolves.toEqual({
       error: {
         fieldErrors: { "owners[0].percentage": ["Already allocated"] },
         formErrors: ["Record is locked"],
@@ -227,33 +229,33 @@ describe("defineFormAction", () => {
 
   it("keeps a failure that is not a validation error throwing", async () => {
     const boom = new Error("connection reset")
-    const action = createDefineFormAction(() => Promise.resolve(context))(
+    const mutation = createDefineFormMutation(() => Promise.resolve(context))(
       schema,
       () => Promise.reject(boom)
     )
 
-    await expect(action({ owners: [] })).rejects.toBe(boom)
+    await expect(mutation({ owners: [] })).rejects.toBe(boom)
   })
 
   it("keeps a context failure throwing", async () => {
     const handler = vi.fn()
-    const action = createDefineFormAction(() =>
+    const mutation = createDefineFormMutation(() =>
       Promise.reject(new UnauthenticatedError())
     )(schema, handler)
 
-    await expect(action({ owners: [] })).rejects.toBeInstanceOf(
+    await expect(mutation({ owners: [] })).rejects.toBeInstanceOf(
       UnauthenticatedError
     )
     expect(handler).not.toHaveBeenCalled()
   })
 
   it("returns a result that survives a JSON round trip unchanged", async () => {
-    const action = createDefineFormAction(() => Promise.resolve(context))(
+    const mutation = createDefineFormMutation(() => Promise.resolve(context))(
       schema,
       () => ({ id: 1 })
     )
-    const failure = await action({ owners: [{ percentage: 101 }] })
-    const success = await action({ owners: [] })
+    const failure = await mutation({ owners: [{ percentage: 101 }] })
+    const success = await mutation({ owners: [] })
 
     expect(JSON.parse(JSON.stringify(failure))).toEqual(failure)
     expect(JSON.parse(JSON.stringify(success))).toEqual(success)
@@ -269,22 +271,22 @@ describe("allow", () => {
     ok: false,
   }
 
-  it("an action without allow runs", async () => {
+  it("a mutation without allow runs", async () => {
     const run = vi.fn(() => "done")
-    const action = createDefineAction(getContext)({
+    const mutation = createDefineMutation(getContext)({
       description: "Write one row.",
       name: "write_row",
       run,
       schema,
     })
 
-    await expect(action({ title: "a" })).resolves.toBe("done")
+    await expect(mutation({ title: "a" })).resolves.toBe("done")
     expect(run).toHaveBeenCalledOnce()
   })
 
-  it("allow false makes defineAction throw ActionNotAllowedError and never runs the handler", async () => {
+  it("allow false makes defineMutation throw MutationNotAllowedError and never runs the handler", async () => {
     const run = vi.fn()
-    const action = createDefineAction(getContext)({
+    const mutation = createDefineMutation(getContext)({
       allow: () => false,
       description: "Write one row.",
       name: "write_row",
@@ -292,15 +294,15 @@ describe("allow", () => {
       schema,
     })
 
-    await expect(action({ title: "a" })).rejects.toBeInstanceOf(
-      ActionNotAllowedError
+    await expect(mutation({ title: "a" })).rejects.toBeInstanceOf(
+      MutationNotAllowedError
     )
     expect(run).not.toHaveBeenCalled()
   })
 
-  it("allow false makes defineFormAction resolve to a form error", async () => {
+  it("allow false makes defineFormMutation resolve to a form error", async () => {
     const run = vi.fn()
-    const action = createDefineFormAction(getContext)({
+    const mutation = createDefineFormMutation(getContext)({
       allow: () => false,
       description: "Write one row.",
       name: "write_row",
@@ -308,13 +310,13 @@ describe("allow", () => {
       schema,
     })
 
-    await expect(action({ title: "a" })).resolves.toEqual(refused)
+    await expect(mutation({ title: "a" })).resolves.toEqual(refused)
     expect(run).not.toHaveBeenCalled()
   })
 
   it("allow receives the parsed input and the context", async () => {
     const allow = vi.fn(() => true)
-    const action = createDefineAction(getContext)({
+    const mutation = createDefineMutation(getContext)({
       allow,
       description: "Write one row.",
       name: "write_row",
@@ -322,14 +324,14 @@ describe("allow", () => {
       schema,
     })
 
-    await action({ title: "  a  " })
+    await mutation({ title: "  a  " })
 
     expect(allow).toHaveBeenCalledWith(context.db, { title: "a" }, context)
   })
 
   it("never calls allow after a failed parse", async () => {
     const allow = vi.fn(() => true)
-    const action = createDefineFormAction(getContext)({
+    const mutation = createDefineFormMutation(getContext)({
       allow,
       description: "Write one row.",
       name: "write_row",
@@ -337,7 +339,7 @@ describe("allow", () => {
       schema,
     })
 
-    await expect(action({ title: " " })).resolves.toEqual({
+    await expect(mutation({ title: " " })).resolves.toEqual({
       error: { fieldErrors: { title: ["Required"] }, formErrors: [] },
       ok: false,
     })
@@ -347,7 +349,7 @@ describe("allow", () => {
   it("definition.invoke and definition.describe refuse when allow is false", async () => {
     const run = vi.fn()
     const describeChange = vi.fn()
-    const action = createDefineAction(getContext)({
+    const mutation = createDefineMutation(getContext)({
       allow: () => false,
       describeChange,
       description: "Write one row.",
@@ -357,21 +359,21 @@ describe("allow", () => {
     })
 
     await expect(
-      action.definition.invoke({ title: "a" }, context)
-    ).rejects.toBeInstanceOf(ActionNotAllowedError)
+      mutation.definition.invoke({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(MutationNotAllowedError)
     await expect(
-      action.definition.describe({ title: "a" }, context)
-    ).rejects.toBeInstanceOf(ActionNotAllowedError)
+      mutation.definition.describe({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(MutationNotAllowedError)
     expect(run).not.toHaveBeenCalled()
     expect(describeChange).not.toHaveBeenCalled()
   })
 
   it("definition.describe hands allow the read-only context", async () => {
-    const readOnly = { db: { name: "read-only-db" } }
+    const readOnlyContext = { db: { name: "read-only-db" } }
     const allow = vi.fn(() => true)
-    const action = bindAction(
+    const mutation = bindMutation(
       getContext,
-      () => readOnly
+      () => readOnlyContext
     )({
       allow,
       describeChange: () => ({ changes: [], entity: "Row" }),
@@ -381,13 +383,17 @@ describe("allow", () => {
       schema,
     })
 
-    await action.definition.describe({ title: "a" }, context)
+    await mutation.definition.describe({ title: "a" }, context)
 
-    expect(allow).toHaveBeenCalledWith(readOnly.db, { title: "a" }, readOnly)
+    expect(allow).toHaveBeenCalledWith(
+      readOnlyContext.db,
+      { title: "a" },
+      readOnlyContext
+    )
   })
 
   it("definition.describe refuses when allow is false, even without describeChange", async () => {
-    const action = createDefineAction(getContext)({
+    const mutation = createDefineMutation(getContext)({
       allow: () => false,
       description: "Write one row.",
       name: "write_row",
@@ -396,13 +402,13 @@ describe("allow", () => {
     })
 
     await expect(
-      action.definition.describe({ title: "a" }, context)
-    ).rejects.toBeInstanceOf(ActionNotAllowedError)
+      mutation.definition.describe({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(MutationNotAllowedError)
   })
 
   it("an async allow is awaited", async () => {
     const run = vi.fn()
-    const action = createDefineAction(getContext)({
+    const mutation = createDefineMutation(getContext)({
       allow: () => Promise.resolve(false),
       description: "Write one row.",
       name: "write_row",
@@ -410,27 +416,27 @@ describe("allow", () => {
       schema,
     })
 
-    await expect(action({ title: "a" })).rejects.toBeInstanceOf(
-      ActionNotAllowedError
+    await expect(mutation({ title: "a" })).rejects.toBeInstanceOf(
+      MutationNotAllowedError
     )
     expect(run).not.toHaveBeenCalled()
   })
 
   it("the positional form takes allow beside its handler", async () => {
     const run = vi.fn()
-    const action = createDefineAction(getContext)(schema, {
+    const mutation = createDefineMutation(getContext)(schema, {
       allow: () => false,
       run,
     })
-    const formAction = createDefineFormAction(getContext)(schema, {
+    const formMutation = createDefineFormMutation(getContext)(schema, {
       allow: () => false,
       run,
     })
 
-    await expect(action({ title: "a" })).rejects.toBeInstanceOf(
-      ActionNotAllowedError
+    await expect(mutation({ title: "a" })).rejects.toBeInstanceOf(
+      MutationNotAllowedError
     )
-    await expect(formAction({ title: "a" })).resolves.toEqual(refused)
+    await expect(formMutation({ title: "a" })).resolves.toEqual(refused)
     expect(run).not.toHaveBeenCalled()
   })
 })
@@ -509,42 +515,42 @@ describe("createRequestDb", () => {
     await expect(getRequestDb()).rejects.toBe(failure)
   })
 
-  it("binds defineAction to the request context", async () => {
-    const { defineAction } = createRequestDb({
+  it("binds defineMutation to the request context", async () => {
+    const { defineMutation } = createRequestDb({
       supabase: supabaseReturning(getClaimsResult(claims, null)),
     })
-    const action = defineAction(z.string(), (db, input, context) => ({
+    const mutation = defineMutation(z.string(), (db, input, context) => ({
       db,
       input,
       sub: context.claims.sub,
     }))
 
-    await expect(action("hello")).resolves.toEqual({
+    await expect(mutation("hello")).resolves.toEqual({
       db: { claims, fake: true },
       input: "hello",
       sub: claims.sub,
     })
   })
 
-  it("binds defineFormAction to the request context", async () => {
-    const { defineFormAction } = createRequestDb({
+  it("binds defineFormMutation to the request context", async () => {
+    const { defineFormMutation } = createRequestDb({
       supabase: supabaseReturning(getClaimsResult(claims, null)),
     })
-    const action = defineFormAction(z.string(), (_db, input, context) => ({
+    const mutation = defineFormMutation(z.string(), (_db, input, context) => ({
       input,
       sub: context.claims.sub,
     }))
 
-    await expect(action("hello")).resolves.toEqual({
+    await expect(mutation("hello")).resolves.toEqual({
       data: { input: "hello", sub: claims.sub },
       ok: true,
     })
   })
 })
 
-describe("createRequestDb's read-only twin", () => {
-  it("builds a query's object form on a read-only client, and a write's on a writable one", async () => {
-    const { defineAction, defineQuery } = createRequestDb({
+describe("createRequestDb's read-only client", () => {
+  it("builds a query's object form on a read-only client, and a mutation's on a writable one", async () => {
+    const { defineMutation, defineQuery } = createRequestDb({
       supabase: supabaseReturning(getClaimsResult(claims, null)),
     })
     const options = {
@@ -558,7 +564,7 @@ describe("createRequestDb's read-only twin", () => {
     expect(createSupabaseClientMock).toHaveBeenLastCalledWith(claims, {
       readOnly: true,
     })
-    await defineAction(options)("a")
+    await defineMutation(options)("a")
     expect(createSupabaseClientMock).toHaveBeenLastCalledWith(claims, {})
   })
 })
@@ -567,28 +573,28 @@ describe("the object form", () => {
   const schema = z.object({ id: z.number().int().positive() }).strict()
   const requestContext = { claims: { sub: "request-user" }, db: "request-db" }
 
-  it("returns the same action, with its definition on a key a spread never copies", async () => {
-    const action = createDefineQuery(() => Promise.resolve(requestContext))({
+  it("returns the same function, with its definition on a key a spread never copies", async () => {
+    const query = createDefineQuery(() => Promise.resolve(requestContext))({
       description: "Read one row.",
       name: "get_row",
       run: (db, input) => `${db}:${input.id}`,
       schema,
     })
 
-    await expect(action({ id: 3 })).resolves.toBe("request-db:3")
-    expect(action.definition).toMatchObject({
+    await expect(query({ id: 3 })).resolves.toBe("request-db:3")
+    expect(query.definition).toMatchObject({
       description: "Read one row.",
       kind: "query",
       name: "get_row",
       readOnly: true,
     })
-    expect(Object.keys(action)).toEqual([])
+    expect(Object.keys(query)).toEqual([])
     expect(() => {
-      ;(action as { definition: unknown }).definition = {}
+      ;(query as { definition: unknown }).definition = {}
     }).toThrow(TypeError)
   })
 
-  it("marks every write as not read-only, so it always needs approval", () => {
+  it("marks every mutation as not read-only, so it always needs approval", () => {
     const getContext = () => Promise.resolve(requestContext)
     const options = {
       description: "Write one row.",
@@ -597,19 +603,19 @@ describe("the object form", () => {
       schema,
     }
 
-    expect(createDefineAction(getContext)(options).definition).toMatchObject({
-      kind: "action",
+    expect(createDefineMutation(getContext)(options).definition).toMatchObject({
+      kind: "mutation",
       readOnly: false,
     })
     expect(
-      createDefineFormAction(getContext)(options).definition
-    ).toMatchObject({ kind: "formAction", readOnly: false })
+      createDefineFormMutation(getContext)(options).definition
+    ).toMatchObject({ kind: "formMutation", readOnly: false })
   })
 
   it("invoke runs as the context passed in, never the request's", async () => {
     const getContext = vi.fn(() => Promise.resolve(requestContext))
     const handler = vi.fn(() => undefined)
-    const action = createDefineAction(getContext)({
+    const mutation = createDefineMutation(getContext)({
       description: "Write one row.",
       name: "write_row",
       run: handler,
@@ -618,7 +624,7 @@ describe("the object form", () => {
     const agentContext = { claims: { sub: "agent-user" }, db: "agent-db" }
 
     await expect(
-      action.definition.invoke({ id: 1 }, agentContext)
+      mutation.definition.invoke({ id: 1 }, agentContext)
     ).resolves.toBeNull()
     expect(handler).toHaveBeenCalledWith("agent-db", { id: 1 }, agentContext)
     expect(getContext).not.toHaveBeenCalled()
@@ -626,7 +632,9 @@ describe("the object form", () => {
 
   it("invoke parses before it runs", async () => {
     const handler = vi.fn()
-    const action = createDefineAction(() => Promise.resolve(requestContext))({
+    const mutation = createDefineMutation(() =>
+      Promise.resolve(requestContext)
+    )({
       description: "Write one row.",
       name: "write_row",
       run: handler,
@@ -634,13 +642,13 @@ describe("the object form", () => {
     })
 
     await expect(
-      action.definition.invoke({ id: -1 }, requestContext)
+      mutation.definition.invoke({ id: -1 }, requestContext)
     ).rejects.toBeInstanceOf(z.ZodError)
     expect(handler).not.toHaveBeenCalled()
   })
 
-  it("a form action's invoke returns its failures as an ActionResult", async () => {
-    const action = createDefineFormAction(() =>
+  it("a form mutation's invoke returns its failures as a FormMutationResult", async () => {
+    const mutation = createDefineFormMutation(() =>
       Promise.resolve(requestContext)
     )({
       description: "Write one row.",
@@ -652,19 +660,22 @@ describe("the object form", () => {
     })
 
     await expect(
-      action.definition.invoke({ id: 1 }, requestContext)
+      mutation.definition.invoke({ id: 1 }, requestContext)
     ).resolves.toEqual({
       error: { fieldErrors: { id: ["Taken"] }, formErrors: [] },
       ok: false,
     })
   })
 
-  it("runs a query's object form, export and invoke, on the read-only twin", async () => {
-    const readOnly = vi.fn((context: typeof requestContext) => ({
+  it("runs a query's object form, export and invoke, on the read-only context", async () => {
+    const toReadOnlyContext = vi.fn((context: typeof requestContext) => ({
       ...context,
       db: `read-only ${context.db}`,
     }))
-    const define = bindQuery(() => Promise.resolve(requestContext), readOnly)
+    const define = bindQuery(
+      () => Promise.resolve(requestContext),
+      toReadOnlyContext
+    )
     const query = define({
       description: "Read one row.",
       name: "get_row",
@@ -681,12 +692,12 @@ describe("the object form", () => {
     ).resolves.toBe("request-db:3")
   })
 
-  it("describe parses the input, then reads the change on the read-only twin", async () => {
+  it("describe parses the input, then reads the change on the read-only context", async () => {
     const describeChange = vi.fn((db: string, input: { id: number }) => ({
       changes: [{ field: "status", from: "open", to: "closed" }],
       entity: `${db} row ${input.id}`,
     }))
-    const action = bindAction(
+    const mutation = bindMutation(
       () => Promise.resolve(requestContext),
       (context) => ({ ...context, db: "read-only-db" })
     )({
@@ -698,16 +709,18 @@ describe("the object form", () => {
     })
 
     await expect(
-      action.definition.describe({ id: 4 }, requestContext)
+      mutation.definition.describe({ id: 4 }, requestContext)
     ).resolves.toMatchObject({ entity: "read-only-db row 4" })
     await expect(
-      action.definition.describe({ id: -1 }, requestContext)
+      mutation.definition.describe({ id: -1 }, requestContext)
     ).rejects.toBeInstanceOf(z.ZodError)
     expect(describeChange).toHaveBeenCalledTimes(1)
   })
 
-  it("describe resolves to null for a write without describeChange", async () => {
-    const action = createDefineAction(() => Promise.resolve(requestContext))({
+  it("describe resolves to null for a mutation without describeChange", async () => {
+    const mutation = createDefineMutation(() =>
+      Promise.resolve(requestContext)
+    )({
       description: "Write one row.",
       name: "write_row",
       run: () => null,
@@ -715,13 +728,13 @@ describe("the object form", () => {
     })
 
     await expect(
-      action.definition.describe({ id: 1 }, requestContext)
+      mutation.definition.describe({ id: 1 }, requestContext)
     ).resolves.toBeNull()
   })
 
-  it("a form action's describe throws a FieldValidationError for refused input", async () => {
+  it("a form mutation's describe throws a FieldValidationError for refused input", async () => {
     const describeChange = vi.fn(() => ({ changes: [], entity: "row" }))
-    const action = createDefineFormAction(() =>
+    const mutation = createDefineFormMutation(() =>
       Promise.resolve(requestContext)
     )({
       describeChange,
@@ -732,7 +745,7 @@ describe("the object form", () => {
     })
 
     await expect(
-      action.definition.describe({ id: "one" }, requestContext)
+      mutation.definition.describe({ id: "one" }, requestContext)
     ).rejects.toBeInstanceOf(FieldValidationError)
     expect(describeChange).not.toHaveBeenCalled()
   })
@@ -1133,14 +1146,14 @@ describe("withVia", () => {
 })
 
 describe("source", () => {
-  const readRow = {
+  const getRow = {
     description: "Read a row.",
-    name: "read_row",
+    name: "get_row",
     run: () => null,
     schema: z.string(),
   }
 
-  it("labels a cookie caller's client, its read-only twin and withVia's with createRequestDb's source", async () => {
+  it("labels a cookie caller's client, its read-only client and withVia's with createRequestDb's source", async () => {
     const { defineQuery, getRequestContext, withVia } = createRequestDb({
       bearer: {
         client: () => "Agent",
@@ -1155,7 +1168,7 @@ describe("source", () => {
       source: "web",
     })
 
-    await defineQuery(readRow)("a")
+    await defineQuery(getRow)("a")
     expect(createSupabaseClientMock).toHaveBeenLastCalledWith(claims, {
       readOnly: true,
       source: "web",
@@ -1167,7 +1180,7 @@ describe("source", () => {
     })
   })
 
-  it("labels a bearer caller's client, and its read-only twin, with bearer.source", async () => {
+  it("labels a bearer caller's client, and its read-only client, with bearer.source", async () => {
     const oauthClaims: JwtPayload = { ...claims, client_id: "client-1" }
     const tokenSource = {
       auth: {
@@ -1192,7 +1205,7 @@ describe("source", () => {
       source: "api",
       via: "Agent",
     })
-    await defineQuery(readRow).definition.invoke("a", context)
+    await defineQuery(getRow).definition.invoke("a", context)
     expect(createSupabaseClientMock).toHaveBeenLastCalledWith(oauthClaims, {
       readOnly: true,
       source: "api",

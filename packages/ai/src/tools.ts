@@ -1,6 +1,6 @@
 import type { ModelMessage, Tool, ToolApprovalStatus } from "ai"
 import { tool } from "ai"
-import type { AgentTool, AgentWriteDefinition } from "./agent-tools.ts"
+import type { AgentMutationDefinition, AgentTool } from "./agent-tools.ts"
 import {
   approvedFrom,
   checkAgentTools,
@@ -9,7 +9,9 @@ import {
   toolSchema,
 } from "./agent-tools.ts"
 
-/** Asks for the user's approval of one write, with the change as its reason. */
+/**
+ * Asks for the user's approval of one mutation, with the change as its reason.
+ */
 export type ToolApprovalFunction = (
   input: unknown
 ) => Promise<ToolApprovalStatus>
@@ -19,8 +21,8 @@ export type AiSdkTools = {
   // biome-ignore lint/suspicious/noExplicitAny: AI SDK's own `ToolSet` is keyed to `Tool<any, any>`.
   tools: Record<string, Tool<any, unknown>>
   /**
-   * `streamText`'s `toolApproval`: one entry per write. Merge your own tools'
-   * entries into it rather than replacing it.
+   * `streamText`'s `toolApproval`: one entry per mutation. Merge your own
+   * tools' entries into it rather than replacing it.
    */
   toolApproval: Record<string, ToolApprovalFunction>
 }
@@ -51,14 +53,14 @@ const approvedChange = (messages: ModelMessage[], toolCallId: string) => {
 
 // Throws unless `describe` still returns the change the user approved.
 const checkApproved = async <TContext>(
-  definition: AgentWriteDefinition<TContext>,
+  definition: AgentMutationDefinition<TContext>,
   input: unknown,
   context: TContext,
   approved: string | undefined
 ) => {
   if (approved === undefined) {
     throw new Error(
-      "Not saved: this write was approved without its change. Pass toolApproval to streamText."
+      "Not saved: this mutation was approved without its change. Pass toolApproval to streamText."
     )
   }
   const change = await definition.describe(input, context)
@@ -77,23 +79,23 @@ const checkApproved = async <TContext>(
  * `toolApproval` for `streamText`. Build both per request, from the request's
  * context (`withVia(await getRequestContext(), "AI assistant")`).
  *
- * - A tool runs `definition.invoke(input, context)`. A form action's
+ * - A tool runs `definition.invoke(input, context)`. A form mutation's
  *   `{ ok: false }` comes back as the tool's output; a thrown error becomes AI
  *   SDK's tool error, whose message the model reads.
- * - Every write waits for the user: its approval's reason is the change from
+ * - Every mutation waits for the user: its approval's reason is the change from
  *   `definition.describe`, formatted by `formatChange`. When `describe` throws
  *   (the record is not visible to the caller, say), the call is denied with
  *   the error as its reason, never put to the user without the change.
- * - An approved write runs only while `describe` still starts from the change
- *   the user approved (the same fields, each with the same old value), read
- *   back from the approval request in the messages. When the record changed in
- *   between, the write is refused with the change now, and the model can ask
- *   again. The check and the write are not one transaction.
- * - A write with no approval request in the messages is refused, so a route
+ * - An approved mutation runs only while `describe` still starts from the
+ *   change the user approved (the same fields, each with the same old value),
+ *   read back from the approval request in the messages. When the record
+ *   changed in between, the mutation is refused with the change now, and the
+ *   model can ask again. The check and the write are not one transaction.
+ * - A mutation with no approval request in the messages is refused, so a route
  *   that forgets `toolApproval` saves nothing and its model reads why.
  * - The output is JSON: a `bigint` becomes its decimal string.
  *
- * Throws when two tools share a name, a write has no `describeChange`, or a
+ * Throws when two tools share a name, a mutation has no `describeChange`, or a
  * schema can't describe itself as JSON Schema.
  */
 export function toAiSdkTools<TContext>(

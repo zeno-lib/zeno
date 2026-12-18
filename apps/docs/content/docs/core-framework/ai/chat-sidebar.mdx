@@ -24,8 +24,8 @@ import { anthropic } from "@ai-sdk/anthropic"
 import { toAiSdkTools } from "@zeno-lib/ai/tools"
 import type { UIMessage } from "ai"
 import { convertToModelMessages, stepCountIs, streamText } from "ai"
+import { getRequestContext, withVia } from "{project}-db/server-db"
 import { agentTools } from "@/app/agent-tools"
-import { getRequestContext, withVia } from "@/lib/server-db"
 
 export async function POST(request: Request) {
   const { messages }: { messages: UIMessage[] } = await request.json()
@@ -45,12 +45,12 @@ export async function POST(request: Request) {
 }
 ```
 
-- **`toolApproval`** holds every write until the user answers. Its reason is the change, from the
-  write's `describeChange`. To add tools of your own, merge both objects rather than replacing them.
-  A route that leaves `toolApproval` out saves no write: each one is refused, and the model reads
-  why.
-- **An approved write runs only while its record still reads the same.** The route reads the change
-  back from the approval request in the messages the browser sends, so keep each approval's
+- **`toolApproval`** holds every mutation until the user answers. Its reason is the change, from the
+  mutation's `describeChange`. To add tools of your own, merge both objects rather than replacing
+  them. A route that leaves `toolApproval` out runs no mutation: each one is refused, and the model
+  reads why.
+- **An approved mutation runs only while its record still reads the same.** The route reads the
+  change back from the approval request in the messages the browser sends, so keep each approval's
   `requestReason` in the stored history if you persist the chat.
 - **`experimental_toolApprovalSecret`** signs each approval request. The browser sends the whole
   conversation back on every turn, so without it the browser could approve a request the server
@@ -80,8 +80,8 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
 ```
 
 Render tool calls with one card for every tool, passed to the message parts as
-`components={{ tools: { Fallback: ToolCard } }}`. A write waiting for the user carries `approval`,
-whose `prompt` is the change:
+`components={{ tools: { Fallback: ToolCard } }}`. A mutation waiting for the user carries
+`approval`, whose `prompt` is the change:
 
 ```tsx title="components/assistant/tool-card.tsx"
 "use client"
@@ -111,5 +111,5 @@ export const ToolCard: ToolCallMessagePartComponent = ({
 }
 ```
 
-The card shows the record as it was when the model asked. Approving runs the write once; denying
-tells the model the user said no.
+The card shows the record as it was when the model asked. Approving runs the mutation once;
+denying tells the model the user said no.

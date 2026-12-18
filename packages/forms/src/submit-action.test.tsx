@@ -4,7 +4,7 @@ import { useState } from "react"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { z } from "zod"
 import { Form, FormProvider, useForm } from "./create-form"
-import type { ActionResult } from "./lib/action-result"
+import type { FormMutationResult } from "./lib/form-mutation-result"
 import { submitAction } from "./lib/submit-action"
 import { ValidationError } from "./lib/validation-error"
 import type { ValidationMode } from "./lib/validation-modes"
@@ -22,7 +22,7 @@ const OWNER_2_SHARE_LABEL = /^Owner 2 share/u
 function failure(
   fieldErrors: Record<string, string[]>,
   formErrors: string[] = []
-): ActionResult<never> {
+): FormMutationResult<never> {
   return { error: { fieldErrors, formErrors }, ok: false }
 }
 
@@ -37,7 +37,7 @@ function ProfileForm({
   formRef,
   validators,
 }: {
-  action: (input: Profile) => Promise<ActionResult<unknown>>
+  action: (input: Profile) => Promise<FormMutationResult<unknown>>
   formRef?: { current: unknown }
   validators?: ValidationMode
 }) {
@@ -98,7 +98,7 @@ describe("submitAction — field errors from the action", () => {
   test("a field with a server error blocks resubmission until it is edited", async () => {
     const user = userEvent.setup()
     const action = vi
-      .fn<(input: Profile) => Promise<ActionResult<unknown>>>()
+      .fn<(input: Profile) => Promise<FormMutationResult<unknown>>>()
       .mockResolvedValueOnce(failure({ email: ["Already taken"] }))
       .mockResolvedValue({ data: null, ok: true })
     render(<ProfileForm action={action} />)
@@ -249,7 +249,7 @@ describe("submitAction — schema", () => {
     const schema = z.object({ age: z.coerce.number(), name: z.string().trim() })
     type Values = z.input<typeof schema>
     const action = vi.fn((input: Values) =>
-      Promise.resolve<ActionResult<Values>>({ data: input, ok: true })
+      Promise.resolve<FormMutationResult<Values>>({ data: input, ok: true })
     )
     const formRef: { current: unknown } = { current: undefined }
     function Harness() {
@@ -288,7 +288,7 @@ describe("submitAction — schema", () => {
   test("an explicit schema wins over the form's", async () => {
     const user = userEvent.setup()
     const action = vi.fn((_input: { name: string }) =>
-      Promise.resolve<ActionResult<null>>({ data: null, ok: true })
+      Promise.resolve<FormMutationResult<null>>({ data: null, ok: true })
     )
     const actionSchema = z.object({ name: z.string().toUpperCase() })
     function Harness() {
@@ -324,7 +324,7 @@ describe("submitAction — schema", () => {
   test("useForm without a schema sends the values as they are", async () => {
     const user = userEvent.setup()
     const action = vi.fn((_input: { name: string }) =>
-      Promise.resolve<ActionResult<null>>({ data: null, ok: true })
+      Promise.resolve<FormMutationResult<null>>({ data: null, ok: true })
     )
     function Harness() {
       const form = useForm({
@@ -353,7 +353,7 @@ describe("submitAction — schema", () => {
       percentage: z.string().transform((value) => Number(value)),
     })
     const action = vi.fn((input: { percentage: number }) =>
-      Promise.resolve<ActionResult<number>>({
+      Promise.resolve<FormMutationResult<number>>({
         data: input.percentage,
         ok: true,
       })
@@ -386,9 +386,9 @@ describe("submitAction — schema", () => {
     const user = userEvent.setup()
     const schema = z.object({ name: z.string().min(3, "At least 3") })
     const action = vi.fn(() =>
-      Promise.resolve<ActionResult<null>>({ data: null, ok: true })
+      Promise.resolve<FormMutationResult<null>>({ data: null, ok: true })
     )
-    let result: ActionResult<null> | undefined
+    let result: FormMutationResult<null> | undefined
     function Harness() {
       const form = useForm({
         defaultValues: { name: "Al" },
@@ -444,7 +444,10 @@ describe("submitAction — success", () => {
     const save = (input: Profile) => {
       const record = { ...input, name: input.name.trim() }
       setSaved(record)
-      return Promise.resolve<ActionResult<Profile>>({ data: record, ok: true })
+      return Promise.resolve<FormMutationResult<Profile>>({
+        data: record,
+        ok: true,
+      })
     }
     const form = useForm({
       defaultValues: saved,
@@ -468,7 +471,7 @@ describe("submitAction — success", () => {
     const result = await submitAction(
       { formApi: {} as never, value: { id: 1 } },
       (input: { id: number }) =>
-        Promise.resolve<ActionResult<string>>({
+        Promise.resolve<FormMutationResult<string>>({
           data: `saved ${input.id}`,
           ok: true,
         })
@@ -519,7 +522,7 @@ describe("submitAction — success", () => {
     test(`${label} rebases on the saved row's form keys only, so the next save passes a .strict() schema`, async () => {
       const user = userEvent.setup()
       const save = vi.fn((input: Profile) =>
-        Promise.resolve<ActionResult<SavedProfile>>({
+        Promise.resolve<FormMutationResult<SavedProfile>>({
           data: { ...input, id: 7, updatedAt: "2026-01-01" },
           ok: true,
         })

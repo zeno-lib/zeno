@@ -4,19 +4,20 @@ import {
 } from "@modelcontextprotocol/client"
 import { SessionRevokedError } from "@zeno-lib/db/next"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { AgentMutation } from "./agent-tools.ts"
 import { CARD_URI, PROPOSAL_META_KEY } from "./approval-protocol.ts"
 import {
   getBearerContext,
-  getCheckedPost,
-  getHiddenPost,
-  getPost,
-  listPosts,
+  getCheckedPostQuery,
+  getHiddenPostQuery,
+  getPostQuery,
+  listPostsQuery,
   received,
-  renamePost,
-  retitlePost,
+  renamePostMutation,
+  retitlePostMutation,
   titles,
 } from "./fixtures.test-utils.ts"
-import type { McpToolCall, McpWrites, UsedProposal } from "./mcp.ts"
+import type { McpApproval, McpToolCall, UsedProposal } from "./mcp.ts"
 import { createMcpRoute, ProposalRefusedError, ToolInputError } from "./mcp.ts"
 
 const METADATA_URL =
@@ -25,8 +26,8 @@ const METADATA_URL =
 const route = createMcpRoute({
   getContext: getBearerContext,
   name: "example",
+  queries: [getPostQuery, listPostsQuery],
   resourceMetadataUrl: () => METADATA_URL,
-  tools: [getPost, listPosts],
   version: "1.0.0",
 })
 
@@ -143,8 +144,8 @@ describe("createMcpRoute", () => {
     const revokedRoute = createMcpRoute({
       getContext: () => Promise.reject(new SessionRevokedError("user_banned")),
       name: "example",
+      queries: [getPostQuery],
       resourceMetadataUrl: METADATA_URL,
-      tools: [getPost],
       version: "1.0.0",
     })
 
@@ -162,16 +163,18 @@ describe("createMcpRoute", () => {
     expect(response.status).toBe(401)
   })
 
-  it("refuses a write tool", () => {
+  it("refuses a mutation among the queries", () => {
     expect(() =>
       createMcpRoute({
         getContext: getBearerContext,
         name: "example",
+        queries: [renamePostMutation as never],
         resourceMetadataUrl: METADATA_URL,
-        tools: [renamePost as never],
         version: "1.0.0",
       })
-    ).toThrow('"rename_post" writes, and this tool list serves reads only')
+    ).toThrow(
+      '"rename_post" is a mutation, and this tool list serves queries only'
+    )
   })
 
   describe("onToolCall", () => {
@@ -191,8 +194,13 @@ describe("createMcpRoute", () => {
         name: "example",
         onError: (error) => errors.push(error),
         onToolCall,
+        queries: [
+          getPostQuery,
+          getHiddenPostQuery,
+          getCheckedPostQuery,
+          listPostsQuery,
+        ],
         resourceMetadataUrl: METADATA_URL,
-        tools: [getPost, getHiddenPost, getCheckedPost, listPosts],
         version: "1.0.0",
       })
 
@@ -315,27 +323,21 @@ describe("createMcpRoute", () => {
   })
 })
 
-describe("createMcpRoute writes", () => {
+describe("createMcpRoute mutations", () => {
   const SECRET = "a-test-secret-that-is-long-enough-to-sign"
   const used = new Set<string>()
   const marked: UsedProposal[] = []
   const calls: McpToolCall[] = []
 
-  const writeRoute = (
-    writes: Partial<
-      McpWrites<Awaited<ReturnType<typeof getBearerContext>>>
-    > = {}
+  type Context = Awaited<ReturnType<typeof getBearerContext>>
+
+  const mutationRoute = (
+    approval: Partial<McpApproval<Context>> = {},
+    mutations: readonly AgentMutation<Context>[] = [retitlePostMutation]
   ) =>
     createMcpRoute({
-      getContext: getBearerContext,
-      name: "example",
-      onToolCall: (call) => {
-        calls.push(call)
-      },
-      resourceMetadataUrl: METADATA_URL,
-      tools: [getPost],
-      version: "1.0.0",
-      writes: {
+      approval: {
+        enabled: () => true,
         markUsed: (proposal) => {
           marked.push(proposal)
           if (used.has(proposal.id)) {
@@ -345,9 +347,17 @@ describe("createMcpRoute writes", () => {
           return true
         },
         secret: SECRET,
-        tools: [retitlePost],
-        ...writes,
+        ...approval,
       },
+      getContext: getBearerContext,
+      mutations,
+      name: "example",
+      onToolCall: (call) => {
+        calls.push(call)
+      },
+      queries: [getPostQuery],
+      resourceMetadataUrl: METADATA_URL,
+      version: "1.0.0",
     })
 
   type Result = Awaited<ReturnType<Client["callTool"]>>
@@ -386,7 +396,7 @@ describe("createMcpRoute writes", () => {
   ] as const)(
     "proposes the change for the card and writes nothing, over %s",
     async (_, mode) => {
-      const connected = await connect(mode, writeRoute())
+      const connected = await connect(mode, mutationRoute())
 
       const { tools } = await connected.listTools()
       const { proposal, result } = await propose(connected)
@@ -431,8 +441,8 @@ describe("createMcpRoute writes", () => {
     }
   )
 
-  it("applies a confirmed proposal once, and refuses it again", async () => {
-    const connected = await connect({ pin: "2026-07-28" }, writeRoute())
+  it("applies an approved proposal once, and refuses it again", async () => {
+    const connected = await connect({ pin: "2026-07-28" }, mutationRoute())
     const { proposal } = await propose(connected)
 
     const applied = await apply(connected, proposal)
@@ -453,7 +463,7 @@ describe("createMcpRoute writes", () => {
   })
 
   it("reports the propose and apply calls to onToolCall", async () => {
-    const connected = await connect({ pin: "2026-07-28" }, writeRoute())
+    const connected = await connect({ pin: "2026-07-28" }, mutationRoute())
     const { proposal } = await propose(connected)
     await apply(connected, proposal)
     await apply(connected, proposal)
@@ -505,7 +515,7 @@ describe("createMcpRoute writes", () => {
     ["an undecodable signature", () => "zp1.e30.A"],
     ["not a proposal", () => "anything"],
   ])("refuses %s as invalid", async (_, forge) => {
-    const connected = await connect({ pin: "2026-07-28" }, writeRoute())
+    const connected = await connect({ pin: "2026-07-28" }, mutationRoute())
     const { proposal } = await propose(connected)
 
     const result = await apply(connected, forge(proposal))
@@ -521,10 +531,10 @@ describe("createMcpRoute writes", () => {
   it("refuses a proposal another server's secret sealed", async () => {
     const other = await connect(
       { pin: "2026-07-28" },
-      writeRoute({ secret: "another-secret-that-is-also-long-enough" })
+      mutationRoute({ secret: "another-secret-that-is-also-long-enough" })
     )
     const { proposal } = await propose(other)
-    const connected = await connect({ pin: "2026-07-28" }, writeRoute())
+    const connected = await connect({ pin: "2026-07-28" }, mutationRoute())
 
     await expect(apply(connected, proposal)).resolves.toMatchObject({
       structuredContent: { status: "invalid" },
@@ -533,11 +543,11 @@ describe("createMcpRoute writes", () => {
   })
 
   it("verifies with a rotated-out secret while it is still listed", async () => {
-    const old = await connect({ pin: "2026-07-28" }, writeRoute())
+    const old = await connect({ pin: "2026-07-28" }, mutationRoute())
     const { proposal } = await propose(old)
     const connected = await connect(
       { pin: "2026-07-28" },
-      writeRoute({
+      mutationRoute({
         secret: ["a-new-secret-that-is-long-enough-to-sign", SECRET],
       })
     )
@@ -548,7 +558,7 @@ describe("createMcpRoute writes", () => {
   })
 
   it("refuses an expired proposal", async () => {
-    const connected = await connect({ pin: "2026-07-28" }, writeRoute())
+    const connected = await connect({ pin: "2026-07-28" }, mutationRoute())
     const { proposal } = await propose(connected)
     const now = Date.now()
     vi.spyOn(Date, "now").mockReturnValue(now + 600_001)
@@ -564,7 +574,7 @@ describe("createMcpRoute writes", () => {
   })
 
   it("refuses another user's proposal", async () => {
-    const target = writeRoute()
+    const target = mutationRoute()
     const mine = await connect({ pin: "2026-07-28" }, target)
     const { proposal } = await propose(mine)
     const theirs = await connect({ pin: "2026-07-28" }, target, "other")
@@ -579,8 +589,8 @@ describe("createMcpRoute writes", () => {
     expect(marked).toEqual([])
   })
 
-  it("refuses a stale proposal with the new change, which the user can confirm", async () => {
-    const connected = await connect({ pin: "2026-07-28" }, writeRoute())
+  it("refuses a stale proposal with the new change, which the user can approve", async () => {
+    const connected = await connect({ pin: "2026-07-28" }, mutationRoute())
     const { proposal } = await propose(connected)
     titles.set(7, "Edited elsewhere")
 
@@ -606,9 +616,9 @@ describe("createMcpRoute writes", () => {
   })
 
   it.each([
-    ["without writes", route],
-    ["with writes its enabled refuses", writeRoute({ enabled: () => false })],
-  ])("serves reads alone %s", async (_, target) => {
+    ["without mutations", route],
+    ["when enabled returns false", mutationRoute({ enabled: () => false })],
+  ])("serves queries alone %s", async (_, target) => {
     const connected = await connect({ pin: "2026-07-28" }, target)
 
     const { tools } = await connected.listTools()
@@ -619,9 +629,22 @@ describe("createMcpRoute writes", () => {
   })
 
   it.each([
-    [{ secret: "too-short" }, "at least 32 characters"],
-    [{ tools: [getPost as never] }, '"get_post" reads: serve it in tools'],
-  ])("refuses writes configured with %o", (writes, message) => {
-    expect(() => writeRoute(writes)).toThrow(message)
+    [
+      "a secret shorter than 32 characters",
+      () => mutationRoute({ secret: "too-short" }),
+      "approval.secret must be at least 32 characters",
+    ],
+    [
+      "a query among the mutations",
+      () => mutationRoute({}, [getPostQuery as never]),
+      '"get_post" is a query: serve it in queries',
+    ],
+    [
+      "an approval with no enabled, as 0.4.0 allowed",
+      () => mutationRoute({ enabled: undefined }),
+      "approval.enabled must be a function",
+    ],
+  ])("refuses %s", (_, build, message) => {
+    expect(build).toThrow(message)
   })
 })

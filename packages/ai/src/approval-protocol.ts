@@ -35,7 +35,10 @@ export type ApprovalContent =
       readonly change: ChangeDescription
     }
   | {
-      /** `failed`: the write ran and threw, or a form write refused its input. */
+      /**
+       * `failed`: the mutation ran and threw, or a form mutation refused its
+       * input.
+       */
       readonly status: Exclude<ProposalRefusal, "stale"> | "failed"
       readonly message: string
     }

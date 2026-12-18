@@ -5,12 +5,12 @@ import {
   OAuthError,
   OAuthErrorCode,
 } from "@modelcontextprotocol/server"
-import type { AgentQuery } from "./agent-tools.ts"
+import type { AgentMutation, AgentQuery } from "./agent-tools.ts"
 import { checkAgentTools, schemaParts, toJsonText } from "./agent-tools.ts"
 import type { CheckedInput, McpToolCall } from "./mcp-call.ts"
 import { createCallReporting } from "./mcp-call.ts"
-import type { McpWriterContext, McpWrites } from "./mcp-writes.ts"
-import { prepareWrites } from "./mcp-writes.ts"
+import type { McpApproval, McpMutationContext } from "./mcp-mutations.ts"
+import { prepareMutations } from "./mcp-mutations.ts"
 
 export type { ProposalRefusal } from "./approval-protocol.ts"
 export {
@@ -19,12 +19,11 @@ export {
   ToolInputError,
 } from "./mcp-call.ts"
 export {
-  type AgentWrite,
-  type McpWriterContext,
-  type McpWrites,
+  type McpApproval,
+  type McpMutationContext,
   ProposalRefusedError,
   type UsedProposal,
-} from "./mcp-writes.ts"
+} from "./mcp-mutations.ts"
 
 export type McpRouteHandler = (request: Request) => Promise<Response>
 
@@ -34,15 +33,8 @@ export type McpRouteOptions<TContext> = {
   version: string
   /** Server instructions MCP clients may add to the model's context. */
   instructions?: string
-  /** The read-only tools to serve: `defineQuery` object-form exports. */
-  tools: readonly AgentQuery<TContext>[]
-  /**
-   * Writes the user approves in an MCP Apps card before anything is written.
-   * Each write becomes a tool that only proposes its change, and one app-only
-   * `apply_change` tool applies a proposal the user confirmed. Needs a context
-   * with `claims.sub`. Leave it out to serve reads only.
-   */
-  writes?: TContext extends McpWriterContext ? McpWrites<TContext> : never
+  /** The queries to serve: `defineQuery` object-form exports. */
+  queries: readonly AgentQuery<TContext>[]
   /**
    * Resolves the caller from its bearer token: `getBearerContext` from
    * `createRequestDb`. An `UnauthenticatedError` answers 401; anything else it
@@ -64,8 +56,8 @@ export type McpRouteOptions<TContext> = {
    */
   setup?: (server: McpServer, context: TContext) => void | Promise<void>
   /**
-   * Runs once after each `tools/call` of one of `tools`, of a write's propose
-   * tool and of `apply_change`, with the caller's context: whether it
+   * Runs once after each `tools/call` of one of `queries`, of a mutation's
+   * propose tool and of `apply_change`, with the caller's context: whether it
    * succeeded, failed, or was refused for invalid input. For an audit log,
    * say: what to record from the call is yours to pick (from a paged read's
    * result, `items.length` and `total`).
@@ -86,14 +78,35 @@ export type McpRouteOptions<TContext> = {
    * request), and anything `onToolCall` throws.
    */
   onError?: (error: Error) => void
-}
+} & McpRouteMutations<TContext>
+
+/**
+ * `mutations` and `approval` come together, and only with a context that
+ * names its user. Leave both out to serve queries only.
+ */
+type McpRouteMutations<TContext> =
+  | { mutations?: undefined; approval?: undefined }
+  | (TContext extends McpMutationContext
+      ? {
+          /**
+           * The mutations to serve: `defineMutation` or `defineFormMutation`
+           * object-form exports, each with a `describeChange`. Each becomes a
+           * tool that only proposes its change, and one app-only
+           * `apply_change` tool applies a proposal once the user confirms it
+           * in an MCP Apps card. Needs a context with `claims.sub`.
+           */
+          mutations: readonly AgentMutation<TContext>[]
+          /** The settings of the approval step, which `mutations` needs. */
+          approval: McpApproval<TContext>
+        }
+      : never)
 
 // Matched by name, not class: the app's `@zeno-lib/db` may be another copy.
 const isUnauthenticated = (error: unknown) =>
   error instanceof Error && error.name === "UnauthenticatedError"
 
 /**
- * Builds the route handlers of a stateless MCP endpoint that serves `tools`
+ * Builds the route handlers of a stateless MCP endpoint that serves `queries`
  * as the bearer token's user:
  *
  * ```ts
@@ -106,21 +119,26 @@ const isUnauthenticated = (error: unknown) =>
  * SDK's `createMcpHandler`. It answers both the 2026-07-28 revision and the
  * 2025-era `initialize` handshake clients fall back to. A tool runs
  * `definition.invoke(input, context)`; its result is the JSON text of what the
- * read returned, and a thrown error becomes a tool error whose message the
+ * query returned, and a thrown error becomes a tool error whose message the
  * model reads. `onToolCall` sees each call to these tools, its outcome and its
  * duration.
  *
- * With `writes`, each write is served as a tool that writes nothing: it runs
- * `definition.describe` and returns the change for an MCP Apps card, with a
- * proposal sealed for this user. The card's Confirm calls the app-only
+ * With `mutations`, each mutation is served as a tool that writes nothing: it
+ * runs `definition.describe` and returns the change for an MCP Apps card, with
+ * a proposal sealed for this user. The card's Confirm calls the app-only
  * `apply_change`, which checks the seal, the expiry and the user, marks the
  * proposal used, refuses a record that changed since (returning the new
  * change), then runs `definition.invoke`. The host hides `apply_change` from
- * the model, but a plain MCP client lists it: every check is the server's.
+ * the model, but a plain MCP client lists it: every check is the server's,
+ * and the mutations go only to a caller `approval.enabled` returns `true` for.
  *
- * Throws when two tools share a name, a tool in `tools` writes, a write has no
- * `describeChange`, a schema can't describe itself as JSON Schema, or
- * `writes.secret` is shorter than 32 characters.
+ * Throws when the route is built, on an entry that isn't an object-form
+ * export, two tools that share a name, a mutation in `queries`, or a schema
+ * that can't describe itself as JSON Schema. With `mutations`, it also throws
+ * on a query among them, a mutation without `describeChange`, a tool named
+ * `apply_change`, an `approval.secret` shorter than 32 characters, an
+ * `approval.ttlSeconds` that isn't a positive number, or an
+ * `approval.enabled` that isn't a function.
  */
 export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
   DELETE: McpRouteHandler
@@ -133,17 +151,22 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
     name,
     onError,
     onToolCall,
+    queries,
     resourceMetadataUrl,
     setup,
-    tools,
     version,
   } = options
-  checkAgentTools(tools, { readOnly: true })
-  const writes =
-    options.writes &&
-    prepareWrites(tools, options.writes as McpWrites<TContext>)
+  checkAgentTools(queries, { readOnly: true })
+  // `McpRouteOptions` gives `approval` whenever it gives `mutations`.
+  const preparedMutations =
+    options.mutations &&
+    prepareMutations(
+      queries,
+      options.mutations,
+      options.approval as McpApproval<TContext>
+    )
   // Once per route: `schemaParts` checks the schema and keeps its JSON Schema.
-  const reads = tools.map(({ definition }) => ({
+  const queryTools = queries.map(({ definition }) => ({
     definition,
     ...schemaParts(definition),
   }))
@@ -155,7 +178,7 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
     )
     const reporting = createCallReporting(context, onToolCall, onError)
     const { ended, schema } = reporting
-    for (const { definition, jsonSchema, validate } of reads) {
+    for (const { definition, jsonSchema, validate } of queryTools) {
       const toolName = definition.name
       server.registerTool(
         toolName,
@@ -179,8 +202,8 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
         }
       )
     }
-    if (writes && (await writes.enabled(context))) {
-      writes.register(server, context, reporting)
+    if (preparedMutations && (await preparedMutations.enabled(context))) {
+      preparedMutations.register(server, context, reporting)
     }
     await setup?.(server, context)
     return server

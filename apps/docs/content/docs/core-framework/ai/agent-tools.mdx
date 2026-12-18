@@ -4,8 +4,8 @@ description: The tool list, reads sized for a model, and approvals that show the
 icon: Wrench
 ---
 
-An agent tool is an object-form export of `defineQuery`, `defineAction` or `defineFormAction`.
-[Reads and actions an agent can call](/docs/core-framework/data-management/database/querying#reads-and-actions-an-agent-can-call)
+An agent tool is an object-form export of `defineQuery`, `defineMutation` or `defineFormMutation`.
+[Queries and mutations an agent can call](/docs/core-framework/data-management/database/querying#queries-and-mutations-an-agent-can-call)
 covers the definitions themselves; this page covers turning them into a tool list.
 
 ## The tool list
@@ -13,20 +13,20 @@ covers the definitions themselves; this page covers turning them into a tool lis
 Keep one list per app, next to your query map, and add a definition to it on purpose:
 
 ```typescript title="app/agent-tools.ts"
-import { listPostsQuery } from "@/app/posts/reads"
-import { renamePostAction } from "@/app/posts/actions"
+import { renamePostMutation } from "@/app/posts/mutations"
+import { listPostsQuery } from "@/app/posts/queries"
 
-// The MCP route takes reads and writes apart, so keep two lists.
-export const agentReads = [listPostsQuery]
-export const agentWrites = [renamePostAction]
-export const agentTools = [...agentReads, ...agentWrites]
+// The MCP route takes queries and mutations apart, so keep two lists.
+export const agentQueries = [listPostsQuery]
+export const agentMutations = [renamePostMutation]
+export const agentTools = [...agentQueries, ...agentMutations]
 ```
 
 The list is checked when an adapter is built from it, and the adapter throws when:
 
 - an entry is a positional export, which has no definition;
 - two entries share a name;
-- a write has no `describeChange` (this one also fails to type-check);
+- a mutation has no `describeChange` (this one also fails to type-check);
 - a schema can't describe itself as JSON Schema (use Zod 4.2 or later).
 
 ## Reads sized for a model
@@ -42,7 +42,7 @@ for each token of it and reads it less well. Give an agent its own thin read ove
 - **Trimmed columns**: names, states and dates, not every relation. Add a second tool for the detail
   of one record.
 
-```typescript title="app/posts/reads.ts"
+```typescript title="app/posts/queries.ts"
 export const listPostsQuery = defineQuery({
   name: "list_posts",
   description: "List the caller's posts, newest first.",
@@ -68,8 +68,10 @@ how to read `total` and `hasMore` and ask for the next page.
 
 ## Approvals that show the change
 
-Every write needs a `describeChange`: it reads, under the user's row level security, what the write
-is about to change. The approval shows it, formatted by `formatChange` from `@zeno-lib/ai`:
+Every mutation needs a `describeChange`: it reads, under the user's row level security, what the
+mutation is about to change. The approval shows it: the record, then each field old → new. In the
+chat sidebar it is the text `formatChange` from `@zeno-lib/ai` writes, and the MCP card shows the
+same lines as a table:
 
 ```text
 Post 12 (Launch notes)
@@ -78,24 +80,26 @@ status: "draft" → "published"
 ```
 
 - **Name the record the way the user knows it** in `entity`: a reference and a label, not a bare id.
-- **List every field the write moves**, with its current value as `from`. A field the write creates
-  has `from: null`, which shows as `(empty)`.
+- **List every field the mutation moves**, with its current value as `from`. A field the mutation
+  creates has `from: null`, which shows as `(empty)`.
 - **Read in one snapshot** when you read more than once: wrap the reads in `db.transaction`.
-- When `describeChange` throws (the record isn't visible to the user, say), the call is denied with
-  the error as its reason. The user is never asked to approve a change nobody could read.
-- **An approval holds only for the change it showed.** Before an approved write runs,
+- When `describeChange` throws (the record isn't visible to the user, say), the call ends with the
+  error, which the model reads: as the denial's reason in the chat sidebar, and as a tool error over
+  MCP. The user is never asked to approve a change nobody could read.
+- **An approval holds only for the change it showed.** Before an approved mutation runs,
   `describeChange` reads the record again. If a field it lists now starts from a different value
-  (someone edited the record in between), the write is refused, and the model reads the change as
-  it is now so it can ask again. That read and the write are not one transaction, so an edit landing
-  between them still goes through.
+  (someone edited the record in between), the mutation is refused with the change as it is now: in
+  the chat sidebar the model reads it so it can ask again, and the MCP card shows it for a new
+  Confirm. That read and the write are not one transaction, so an edit landing between them still
+  goes through.
 
 `formatChange` quotes text values and escapes their newlines, so text stored in your data can't add
 a line that looks like another change.
 
 ## What the model reads back
 
-- A read's result, as JSON. A `bigint` comes back as its decimal string.
-- A form action's `{ ok: false, error }`, as data, so the model can correct its input.
+- A query's result, as JSON. A `bigint` comes back as its decimal string.
+- A form mutation's `{ ok: false, error }`, as data, so the model can correct its input.
 - A thrown error, as a tool error carrying its message. That includes a database error's text, which
   the model needs to recover; don't put anything in an error message the user may not see.
 

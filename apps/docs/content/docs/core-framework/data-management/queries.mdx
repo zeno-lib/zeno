@@ -158,14 +158,14 @@ export const callQuery = createQueryCaller<typeof queries>({ path: "/api/queries
 ```typescript title="app/posts/query-options.ts"
 export const postsQueryOptions = (authorId: string) =>
   queryOptions({
-    queryFn: (context) => callQuery("selectPostsQuery", { authorId }, context),
+    queryFn: (context) => callQuery("listAuthorPostsQuery", { authorId }, context),
     queryKey: ["posts", authorId],
   })
 ```
 
 The name and the input are typed against the map, and the data comes back with the server
 function's return type. The name is the export's, also for a query built with
-[the object form](/docs/core-framework/data-management/database/querying#reads-and-actions-an-agent-can-call):
+[the object form](/docs/core-framework/data-management/database/querying#queries-and-mutations-an-agent-can-call):
 its `name` is the tool name an agent sees, not the route's. Arguments and results travel through
 [`devalue`](https://github.com/sveltejs/devalue), so a `Date`, a `Map`, a `bigint` or an
 `undefined` property survives the trip. A failed call rejects with a `QueryRequestError` carrying

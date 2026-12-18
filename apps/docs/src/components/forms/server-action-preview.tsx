@@ -1,6 +1,6 @@
 "use client"
 
-import type { ActionResult } from "@zeno-lib/forms/create-form"
+import type { FormMutationResult } from "@zeno-lib/forms/create-form"
 import {
   Form,
   FormProvider,
@@ -29,10 +29,12 @@ type Team = z.infer<typeof schema>
 
 const TAKEN = "taken@example.com"
 
-// Stand-in for a `defineFormAction` server action: it resolves to an
-// `ActionResult` instead of throwing. A member already on another team is a
-// field error on that row; a reserved team name is a form-level error.
-async function inviteTeam(input: Team): Promise<ActionResult<Team>> {
+// Stand-in for a `defineFormMutation` server action: it resolves to a
+// `FormMutationResult` instead of throwing. A member already on another team is
+// a field error on that row; a reserved team name is a form-level error.
+async function inviteTeamMutation(
+  input: Team
+): Promise<FormMutationResult<Team>> {
   await new Promise((resolve) => setTimeout(resolve, 400))
   const fieldErrors: Record<string, string[]> = {}
   for (const [index, member] of input.members.entries()) {
@@ -55,7 +57,7 @@ export function ServerActionExample() {
       team: "Analytical engines",
     },
     onSubmit: async (submit) => {
-      const result = await submitAction(submit, inviteTeam)
+      const result = await submitAction(submit, inviteTeamMutation)
       if (result.ok) {
         toastSubmitted(result.data)
       }
