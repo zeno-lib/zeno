@@ -1,5 +1,5 @@
 /**
- * The serializable validation failure a form action returns instead of
+ * The serializable validation failure a form mutation returns instead of
  * throwing. Next.js redacts a thrown error's message in production, so a
  * `ZodError` thrown by a server action reaches the browser as an opaque
  * failure; a returned value survives the round trip intact.
@@ -9,18 +9,18 @@
  * `@zeno-lib/forms` declares the same shape on its side and matches it
  * structurally, so neither package depends on the other.
  */
-export interface ActionError {
+export interface FormMutationError {
   readonly fieldErrors: Record<string, string[]>
   readonly formErrors: string[]
 }
 
-/** What a form action resolves to: the handler's result, or the failure. */
-export type ActionResult<TData> =
+/** What a form mutation resolves to: the handler's result, or the failure. */
+export type FormMutationResult<TData> =
   | { readonly ok: true; readonly data: TData }
-  | { readonly ok: false; readonly error: ActionError }
+  | { readonly ok: false; readonly error: FormMutationError }
 
 /** A Standard Schema issue, reduced to what the mapping reads. */
-export interface ActionIssue {
+export interface SchemaIssue {
   readonly message: string
   readonly path?:
     | ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>
@@ -34,13 +34,13 @@ function toMessages(messages: FieldMessages): string[] {
 }
 
 /**
- * Thrown from a `defineFormAction` handler to reject the input for a reason
+ * Thrown from a `defineFormMutation` handler to reject the input for a reason
  * only the server can see (a uniqueness conflict, a stale reference). The
- * action catches it and returns `{ ok: false, error }` in the same shape a
+ * mutation catches it and returns `{ ok: false, error }` in the same shape a
  * schema failure produces. Keys are TanStack Form field names.
  *
  * Thrown inside `db.transaction(...)`, it rolls the transaction back like any
- * other error before the action converts it. From a plain `defineAction`
+ * other error before the mutation converts it. From a plain `defineMutation`
  * handler it is an ordinary error and stays thrown.
  */
 export class FieldValidationError extends Error {
@@ -64,7 +64,7 @@ export class FieldValidationError extends Error {
   }
 
   /** The error as the returned failure shape. */
-  toActionError(): ActionError {
+  toFormMutationError(): FormMutationError {
     return { fieldErrors: this.fieldErrors, formErrors: this.formErrors }
   }
 }
@@ -74,7 +74,7 @@ export class FieldValidationError extends Error {
  * with `.`, array indices in brackets (`["owners", 0, "percentage"]` becomes
  * `owners[0].percentage`). An empty path yields `""`.
  */
-export function toFieldName(path: ActionIssue["path"]): string {
+export function toFieldName(path: SchemaIssue["path"]): string {
   let name = ""
   for (const segment of path ?? []) {
     const key = typeof segment === "object" ? segment.key : segment
@@ -89,10 +89,13 @@ export function toFieldName(path: ActionIssue["path"]): string {
 }
 
 /**
- * Groups Standard Schema issues into an `ActionError`: each issue lands under
- * its field name, in order, and an issue without a path goes to `formErrors`.
+ * Groups Standard Schema issues into a `FormMutationError`: each issue lands
+ * under its field name, in order, and an issue without a path goes to
+ * `formErrors`.
  */
-export function toActionError(issues: readonly ActionIssue[]): ActionError {
+export function toFormMutationError(
+  issues: readonly SchemaIssue[]
+): FormMutationError {
   const fieldErrors: Record<string, string[]> = {}
   const formErrors: string[] = []
   for (const issue of issues) {

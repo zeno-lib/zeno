@@ -9,7 +9,7 @@ import userEvent from "@zeno-lib/test/user-event"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { z } from "zod"
 import { Form, FormProvider, useForm } from "./create-form"
-import type { ActionResult } from "./lib/action-result"
+import type { FormMutationResult } from "./lib/form-mutation-result"
 import { submitAction } from "./lib/submit-action"
 
 // A thrown submit goes to `reportError`, which jsdom turns into an error event
@@ -64,7 +64,7 @@ describe("<FormError> with <Form>", () => {
   test("shows an action's form-level messages, one per line, until an edit", async () => {
     const user = userEvent.setup()
     const action = () =>
-      Promise.resolve<ActionResult<never>>({
+      Promise.resolve<FormMutationResult<never>>({
         error: {
           fieldErrors: { "owners[3].name": ["Unknown owner"] },
           formErrors: ["Record is locked"],
@@ -242,7 +242,7 @@ describe("<FormError> with <Form>", () => {
   test("a form-level message wins over a thrown submit", async () => {
     const user = userEvent.setup()
     const action = () =>
-      Promise.resolve<ActionResult<never>>({
+      Promise.resolve<FormMutationResult<never>>({
         error: { fieldErrors: {}, formErrors: ["Record is locked"] },
         ok: false,
       })

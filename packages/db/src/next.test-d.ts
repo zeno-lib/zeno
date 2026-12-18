@@ -2,10 +2,14 @@ import type { JwtPayload } from "@supabase/supabase-js"
 import { expectTypeOf, test } from "vitest"
 import { z } from "zod"
 import type { DrizzleClient } from "./clients.ts"
-import type { ActionError, ActionResult, ChangeDescription } from "./next.ts"
+import type {
+  ChangeDescription,
+  FormMutationError,
+  FormMutationResult,
+} from "./next.ts"
 import { createRequestDb } from "./next.ts"
 
-const { defineAction, defineFormAction, defineQuery } = createRequestDb({
+const { defineMutation, defineFormMutation, defineQuery } = createRequestDb({
   supabase: () => ({
     auth: {
       getClaims: () => Promise.resolve({ data: null, error: null }),
@@ -13,72 +17,72 @@ const { defineAction, defineFormAction, defineQuery } = createRequestDb({
   }),
 })
 
-test("the action takes the schema's input and resolves to the handler's result", () => {
+test("the mutation takes the schema's input and resolves to the handler's result", () => {
   const schema = z.object({ id: z.string().transform(Number) })
-  const action = defineAction(schema, (db, input, context) => {
+  const mutation = defineMutation(schema, (db, input, context) => {
     expectTypeOf(db).toEqualTypeOf<DrizzleClient>()
     expectTypeOf(input).toEqualTypeOf<{ id: number }>()
     expectTypeOf(context.claims).toEqualTypeOf<JwtPayload>()
     return Promise.resolve(input.id)
   })
 
-  expectTypeOf(action).parameter(0).toEqualTypeOf<{ id: string }>()
-  expectTypeOf(action).returns.toEqualTypeOf<Promise<number>>()
+  expectTypeOf(mutation).parameter(0).toEqualTypeOf<{ id: string }>()
+  expectTypeOf(mutation).returns.toEqualTypeOf<Promise<number>>()
 })
 
-test("a synchronous handler still yields an async action", () => {
-  const action = defineAction(z.number(), (_db, input) => input > 0)
+test("a synchronous handler still yields an async mutation", () => {
+  const mutation = defineMutation(z.number(), (_db, input) => input > 0)
 
-  expectTypeOf(action).returns.toEqualTypeOf<Promise<boolean>>()
+  expectTypeOf(mutation).returns.toEqualTypeOf<Promise<boolean>>()
 })
 
 test("a result that may be undefined resolves to null instead", () => {
-  const action = defineAction(z.number(), (_db, input) =>
+  const mutation = defineMutation(z.number(), (_db, input) =>
     Promise.resolve(input > 0 ? { id: input } : undefined)
   )
 
-  expectTypeOf(action).returns.toEqualTypeOf<Promise<{ id: number } | null>>()
+  expectTypeOf(mutation).returns.toEqualTypeOf<Promise<{ id: number } | null>>()
 })
 
 test("a handler with no result resolves to null", () => {
-  const action = defineAction(z.number(), async () => {
+  const mutation = defineMutation(z.number(), async () => {
     await Promise.resolve()
   })
 
-  expectTypeOf(action).returns.toEqualTypeOf<Promise<null>>()
+  expectTypeOf(mutation).returns.toEqualTypeOf<Promise<null>>()
 })
 
-test("defineFormAction takes the schema's input and resolves to an ActionResult", () => {
+test("defineFormMutation takes the schema's input and resolves to a FormMutationResult", () => {
   const schema = z.object({ id: z.string().transform(Number) })
-  const action = defineFormAction(schema, (db, input) => {
+  const mutation = defineFormMutation(schema, (db, input) => {
     expectTypeOf(db).toEqualTypeOf<DrizzleClient>()
     expectTypeOf(input).toEqualTypeOf<{ id: number }>()
     return Promise.resolve({ saved: input.id })
   })
 
-  expectTypeOf(action).parameter(0).toEqualTypeOf<{ id: string }>()
-  expectTypeOf(action).returns.toEqualTypeOf<
-    Promise<ActionResult<{ saved: number }>>
+  expectTypeOf(mutation).parameter(0).toEqualTypeOf<{ id: string }>()
+  expectTypeOf(mutation).returns.toEqualTypeOf<
+    Promise<FormMutationResult<{ saved: number }>>
   >()
 })
 
-test("an ActionResult narrows on ok", async () => {
-  const action = defineFormAction(z.number(), (_db, input) => input > 0)
-  const result = await action(1)
+test("a FormMutationResult narrows on ok", async () => {
+  const mutation = defineFormMutation(z.number(), (_db, input) => input > 0)
+  const result = await mutation(1)
 
   if (result.ok) {
     expectTypeOf(result.data).toEqualTypeOf<boolean>()
   } else {
-    expectTypeOf(result.error).toEqualTypeOf<ActionError>()
+    expectTypeOf(result.error).toEqualTypeOf<FormMutationError>()
     expectTypeOf(result.error.fieldErrors).toEqualTypeOf<
       Record<string, string[]>
     >()
   }
 })
 
-test("the object form types its handler from the schema and keeps the action's types", () => {
+test("the object form types its handler from the schema and keeps the mutation's types", () => {
   const schema = z.object({ id: z.string().transform(Number) })
-  const action = defineAction({
+  const mutation = defineMutation({
     describeChange: (_db, input) => {
       expectTypeOf(input).toEqualTypeOf<{ id: number }>()
       return {
@@ -97,26 +101,26 @@ test("the object form types its handler from the schema and keeps the action's t
     schema,
   })
 
-  expectTypeOf(action).parameter(0).toEqualTypeOf<{ id: string }>()
-  expectTypeOf(action).returns.toEqualTypeOf<Promise<number>>()
-  expectTypeOf(action.definition.invoke).returns.toEqualTypeOf<
+  expectTypeOf(mutation).parameter(0).toEqualTypeOf<{ id: string }>()
+  expectTypeOf(mutation).returns.toEqualTypeOf<Promise<number>>()
+  expectTypeOf(mutation.definition.invoke).returns.toEqualTypeOf<
     Promise<number>
   >()
-  expectTypeOf(action.definition.readOnly).toEqualTypeOf<false>()
-  expectTypeOf(action.definition.describe).returns.toEqualTypeOf<
+  expectTypeOf(mutation.definition.readOnly).toEqualTypeOf<false>()
+  expectTypeOf(mutation.definition.describe).returns.toEqualTypeOf<
     Promise<ChangeDescription | null>
   >()
 })
 
-test("a write's definition has describeChange only when it was given", () => {
-  const described = defineAction({
+test("a mutation's definition has describeChange only when it was given", () => {
+  const described = defineMutation({
     describeChange: () => ({ changes: [], entity: "Row" }),
     description: "Save a row.",
     name: "save_row",
     run: (_db, input) => input,
     schema: z.number(),
   })
-  const undescribed = defineFormAction({
+  const undescribed = defineFormMutation({
     description: "Save a row.",
     name: "save_row",
     run: (_db, input) => input,
@@ -191,30 +195,30 @@ test("a paged query takes bounds declared as const", () => {
   })
 })
 
-test("the object form of defineFormAction resolves to an ActionResult", () => {
-  const action = defineFormAction({
+test("the object form of defineFormMutation resolves to a FormMutationResult", () => {
+  const mutation = defineFormMutation({
     description: "Save a row.",
     name: "save_row",
     run: (_db, input) => ({ saved: input }),
     schema: z.number(),
   })
 
-  expectTypeOf(action.definition.invoke).returns.toEqualTypeOf<
-    Promise<ActionResult<{ saved: number }>>
+  expectTypeOf(mutation.definition.invoke).returns.toEqualTypeOf<
+    Promise<FormMutationResult<{ saved: number }>>
   >()
 })
 
-test("a positional action carries no definition", () => {
-  const action = defineAction(z.number(), (_db, input) => input)
+test("a positional mutation carries no definition", () => {
+  const mutation = defineMutation(z.number(), (_db, input) => input)
 
   // @ts-expect-error: only the object form has one
-  expectTypeOf(action.definition).toBeUnknown()
+  expectTypeOf(mutation.definition).toBeUnknown()
 })
 
 test("allow's input is the schema's output, and it must return a boolean", () => {
   const schema = z.object({ id: z.string().transform(Number) })
 
-  defineAction({
+  defineMutation({
     allow: (db, input, context) => {
       expectTypeOf(db).toEqualTypeOf<DrizzleClient>()
       expectTypeOf(input).toEqualTypeOf<{ id: number }>()
@@ -226,7 +230,7 @@ test("allow's input is the schema's output, and it must return a boolean", () =>
     run: () => null,
     schema,
   })
-  const guarded = defineFormAction(schema, {
+  const guarded = defineFormMutation(schema, {
     allow: (_db, input) => {
       expectTypeOf(input).toEqualTypeOf<{ id: number }>()
       return true
@@ -236,8 +240,10 @@ test("allow's input is the schema's output, and it must return a boolean", () =>
       return input.id
     },
   })
-  expectTypeOf(guarded).returns.resolves.toEqualTypeOf<ActionResult<number>>()
-  defineAction(schema, {
+  expectTypeOf(guarded).returns.resolves.toEqualTypeOf<
+    FormMutationResult<number>
+  >()
+  defineMutation(schema, {
     // @ts-expect-error allow must return a boolean
     allow: () => "yes",
     run: () => null,

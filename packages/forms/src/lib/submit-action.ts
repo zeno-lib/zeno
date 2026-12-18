@@ -1,12 +1,16 @@
 import type { AnyFormApi } from "@tanstack/react-form"
-import type { ActionError, ActionIssue, ActionResult } from "./action-result"
-import { toActionError } from "./action-result"
 import { applyValidationError } from "./apply-validation-error"
+import type {
+  FormMutationError,
+  FormMutationResult,
+  SchemaIssue,
+} from "./form-mutation-result"
+import { toFormMutationError } from "./form-mutation-result"
 import { pickSchemaShape } from "./schema-defaults"
 import { ValidationError } from "./validation-error"
 import { getFormSchema } from "./validation-modes"
 
-// Write an action's failure onto the form. Field messages go through
+// Write a form mutation's failure onto the form. Field messages go through
 // `applyValidationError`, so they live in `errorMap.onChange` and clear the
 // moment the user edits that field (other fields keep theirs). A message
 // keyed by a name no mounted field registered would be invisible yet still
@@ -18,7 +22,10 @@ import { getFormSchema } from "./validation-modes"
 // next submit, and TanStack's `defaultValidationLogic` clears every field's
 // `onServer` error on any single edit. Neither matches "clears when this field
 // changes".
-function applyActionError(formApi: FormApiLike, error: ActionError): void {
+function applyFormMutationError(
+  formApi: FormApiLike,
+  error: FormMutationError
+): void {
   const fields: Record<string, readonly string[]> = {}
   const formErrors = [...error.formErrors]
   const fieldInfo = formApi.fieldInfo as Record<
@@ -46,7 +53,7 @@ function applyActionError(formApi: FormApiLike, error: ActionError): void {
 
 type SchemaResult<TOutput> =
   | { readonly value: TOutput; readonly issues?: undefined }
-  | { readonly issues: readonly ActionIssue[] }
+  | { readonly issues: readonly SchemaIssue[] }
 
 // The Standard Schema slice `submitAction` reads: `validate` (never throws)
 // and the output type. Zod 4, Valibot and ArkType schemas all fit.
@@ -81,7 +88,9 @@ type SubmitProps<TValues> = {
   }
 }
 
-type Action<TInput, TData> = (input: TInput) => Promise<ActionResult<TData>>
+type Action<TInput, TData> = (
+  input: TInput
+) => Promise<FormMutationResult<TData>>
 
 // `true` rebases the form on the returned data (only offered when the data
 // has the form's shape), `"values"` on the values just submitted, and a
@@ -136,17 +145,17 @@ function submitAction<TValues, TOutput, TData>(
   props: SubmitProps<TValues>,
   action: Action<TOutput, TData>,
   options: SubmitActionSchemaOptions<TValues, TOutput, TData>
-): Promise<ActionResult<TData>>
+): Promise<FormMutationResult<TData>>
 function submitAction<TValues, TData>(
   props: SubmitProps<TValues>,
   action: Action<NoInfer<TValues>, TData>,
   options?: SubmitActionOptions<TValues, TData>
-): Promise<ActionResult<TData>>
+): Promise<FormMutationResult<TData>>
 async function submitAction(
   props: SubmitProps<unknown>,
   action: Action<unknown, unknown>,
   options: { reset?: unknown; schema?: SubmitActionSchema<unknown> } = {}
-): Promise<ActionResult<unknown>> {
+): Promise<FormMutationResult<unknown>> {
   const { formApi, value } = props
   // `useForm` types its schema as `StandardSchema<Values>`, so the output
   // still fits the `TValues` the action is typed against.
@@ -160,8 +169,8 @@ async function submitAction(
   if (schema) {
     const parsed = await schema["~standard"].validate(value)
     if (parsed.issues) {
-      const error = toActionError(parsed.issues)
-      applyActionError(formApi, error)
+      const error = toFormMutationError(parsed.issues)
+      applyFormMutationError(formApi, error)
       return { error, ok: false }
     }
     input = parsed.value
@@ -169,7 +178,7 @@ async function submitAction(
 
   const result = await action(input)
   if (!result.ok) {
-    applyActionError(formApi, result.error)
+    applyFormMutationError(formApi, result.error)
     return result
   }
 
@@ -199,4 +208,4 @@ function toFormValues(formApi: FormApiLike, data: unknown): unknown {
 }
 
 export type { FormApiLike, SubmitActionOptions, SubmitActionSchema }
-export { applyActionError, submitAction }
+export { applyFormMutationError, submitAction }

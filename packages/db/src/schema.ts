@@ -149,11 +149,12 @@ const markColumn = <
 }
 
 /**
- * A column server code writes and no client does: a sync's rows, or a value an
- * action of its own sets. `defineTableSchema` leaves it out of insert and
- * update, so no form or action input accepts it, and `defineServerTableSchema`
- * keeps it, for the server code that sets it. A column the database alone
- * writes takes `databaseManaged` instead, and can't take this too.
+ * A column server code writes and no client does: a sync's rows, or a value a
+ * mutation of its own sets. `defineTableSchema` leaves it out of insert and
+ * update, so no form or mutation input accepts it, and
+ * `defineServerTableSchema` keeps it, for the server code that sets it. A
+ * column the database alone writes takes `databaseManaged` instead, and can't
+ * take this too.
  */
 export const serverManaged = <
   TBuilder extends AnyPgColumnBuilder & {

@@ -25,28 +25,29 @@ export interface AgentQueryDefinition<TContext>
 }
 
 /**
- * The `definition` of a `defineAction` or `defineFormAction` object-form export
- * built **with** a `describeChange`: a write the agent may only run once the
- * user has seen the change.
+ * The `definition` of a `defineMutation` or `defineFormMutation` object-form
+ * export built **with** a `describeChange`: a mutation the agent may only run
+ * once the user has seen the change.
  */
-export interface AgentWriteDefinition<TContext>
+export interface AgentMutationDefinition<TContext>
   extends AgentDefinitionBase<TContext> {
   readonly describe: (
     input: unknown,
     context: TContext
   ) => Promise<ChangeDescription | null>
   readonly describeChange: (db: never, input: never, context: never) => unknown
-  readonly kind: "action" | "formAction"
+  readonly kind: "mutation" | "formMutation"
   readonly readOnly: false
 }
 
 export type AgentDefinition<TContext> =
-  AgentQueryDefinition<TContext> | AgentWriteDefinition<TContext>
+  AgentQueryDefinition<TContext> | AgentMutationDefinition<TContext>
 
 /**
  * An object-form export from `@zeno-lib/db/next`, as a tool list holds it. A
- * positional export has no `definition`, and a write without `describeChange`
- * has no `describeChange` in its type, so neither type-checks as a tool.
+ * positional export has no `definition`, and a mutation without
+ * `describeChange` has no `describeChange` in its type, so neither type-checks
+ * as a tool.
  */
 export interface AgentTool<
   TContext,
@@ -55,10 +56,19 @@ export interface AgentTool<
   readonly definition: TDefinition
 }
 
-/** A read-only agent tool: a `defineQuery` object-form export. */
+/** A query agent tool: a `defineQuery` object-form export. */
 export type AgentQuery<TContext> = AgentTool<
   TContext,
   AgentQueryDefinition<TContext>
+>
+
+/**
+ * A mutation agent tool: a `defineMutation` or `defineFormMutation`
+ * object-form export with a `describeChange`.
+ */
+export type AgentMutation<TContext> = AgentTool<
+  TContext,
+  AgentMutationDefinition<TContext>
 >
 
 /** The schema shape both AI SDK and the MCP SDK take. */
@@ -163,8 +173,8 @@ export function toJsonText(value: unknown): string {
 
 /**
  * Checks a tool list when it is built: one tool per name, a `describeChange` on
- * every write, and a schema the libraries can describe to a model. With
- * `readOnly`, a write is refused too.
+ * every mutation, and a schema the libraries can describe to a model. With
+ * `readOnly`, a mutation is refused too.
  */
 export function checkAgentTools<TContext>(
   tools: readonly AgentTool<TContext>[],
@@ -175,7 +185,7 @@ export function checkAgentTools<TContext>(
     const definition = tool.definition as AgentDefinition<TContext> | undefined
     if (!definition) {
       throw new TypeError(
-        "An agent tool must be an object-form export of defineQuery, defineAction or defineFormAction"
+        "An agent tool must be an object-form export of defineQuery, defineMutation or defineFormMutation"
       )
     }
     const { name } = definition
@@ -186,12 +196,12 @@ export function checkAgentTools<TContext>(
     if (!definition.readOnly) {
       if (readOnly) {
         throw new TypeError(
-          `"${name}" writes, and this tool list serves reads only`
+          `"${name}" is a mutation, and this tool list serves queries only`
         )
       }
       if (!isFunction(definition.describeChange)) {
         throw new TypeError(
-          `"${name}" writes, so it needs a describeChange: an approval must show the change`
+          `"${name}" is a mutation, so it needs a describeChange: an approval must show the change`
         )
       }
     }

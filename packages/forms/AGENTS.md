@@ -80,9 +80,9 @@ A typed layer over [TanStack Form](https://tanstack.com/form) and Zod. The user 
   when that field's value first moves.
 - **A server message keyed by a name no mounted field registered goes to the form-level error.**
   Otherwise it would render nowhere and still block submit.
-- **Don't import `@zeno-lib/db` for `ActionResult`.** It is declared in `lib/action-result.ts` and
-  matched structurally by `defineFormAction`; `lib/submit-action.test-d.ts` pins the
-  assignability. Change both sides together.
+- **Don't import `@zeno-lib/db` for `FormMutationResult`.** It is declared in
+  `lib/form-mutation-result.ts` and matched structurally by `defineFormMutation`;
+  `lib/submit-action.test-d.ts` pins the assignability. Change both sides together.
 - **Base UI's Combobox tells a grouped list by `items[0]` alone, and copies the selected label
   into the input whenever `value` is a new object.** A combobox field passes Base UI
   `toItemList(items).items` (`lib/item-options.ts`) and keeps its selected item stable while it

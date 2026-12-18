@@ -13,50 +13,50 @@ import type {
 } from "./clients.ts"
 import { createSupabaseClient, UnauthenticatedError } from "./clients.ts"
 import type {
-  DefineAction,
-  DefineFormAction,
+  DefineFormMutation,
+  DefineMutation,
   DefineQuery,
 } from "./definitions.ts"
 import {
-  createDefineAction,
-  createDefineFormAction,
+  createDefineFormMutation,
+  createDefineMutation,
   createDefineQuery,
 } from "./definitions.ts"
 
-export {
-  type ActionError,
-  type ActionIssue,
-  type ActionResult,
-  FieldValidationError,
-  toActionError,
-  toFieldName,
-} from "./action-result.ts"
 export { SessionRevokedError, UnauthenticatedError } from "./clients.ts"
 export type {
-  ActionContext,
-  ActionDefinition,
-  ActionHandler,
-  ActionOptions,
-  ActionSchema,
-  ActionValue,
-  AllowAction,
+  AllowMutation,
   ChangeDescription,
   ChangeValue,
-  DefineAction,
   Defined,
-  DefineFormAction,
+  DefineFormMutation,
+  DefineMutation,
   DefineQuery,
+  DefinitionContext,
+  DefinitionHandler,
+  DefinitionSchema,
+  DefinitionValue,
   DescribeChange,
   Described,
-  FormActionDefinition,
-  FormActionOptions,
-  FormActionSchema,
-  GuardedActionHandler,
+  FormMutationDefinition,
+  FormMutationOptions,
+  FormMutationSchema,
+  GuardedMutationHandler,
+  MutationDefinition,
+  MutationOptions,
   PagedQueryOptions,
   QueryDefinition,
   QueryOptions,
 } from "./definitions.ts"
-export { ActionNotAllowedError } from "./definitions.ts"
+export { MutationNotAllowedError } from "./definitions.ts"
+export {
+  FieldValidationError,
+  type FormMutationError,
+  type FormMutationResult,
+  type SchemaIssue,
+  toFieldName,
+  toFormMutationError,
+} from "./form-mutation-result.ts"
 export type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
 
 /** The only part of a Supabase client the request context reads. */
@@ -167,19 +167,23 @@ export type RequestDb<TRelations extends AnyRelations = EmptyRelations> = {
   ) => TContext
   /** The common case: just the RLS-bound client. */
   getRequestDb: () => Promise<DrizzleClient<TRelations>>
-  /** Wraps a handler into a `"use server"` export; see `DefineAction`. */
-  defineAction: DefineAction<RequestContext<TRelations>>
   /**
-   * `defineAction` for a read served by a query route (`createQueryRoute` from
+   * Builds a mutation. Export it from a module without `"use server"`, and
+   * again from a `"use server"` file for the browser to call; see
+   * `DefineMutation`.
+   */
+  defineMutation: DefineMutation<RequestContext<TRelations>>
+  /**
+   * Builds a query, served by a query route (`createQueryRoute` from
    * `@zeno-lib/query/query-route`) instead of a server action. Export it from a
    * module **without** `"use server"`, so the browser can run several at once.
    */
   defineQuery: DefineQuery<RequestContext<TRelations>>
   /**
-   * `defineAction` for forms: resolves to an `ActionResult` instead of
-   * throwing on invalid input; see `DefineFormAction`.
+   * `defineMutation` for forms: resolves to a `FormMutationResult` instead of
+   * throwing on invalid input; see `DefineFormMutation`.
    */
-  defineFormAction: DefineFormAction<RequestContext<TRelations>>
+  defineFormMutation: DefineFormMutation<RequestContext<TRelations>>
 }
 
 /**
@@ -201,8 +205,8 @@ export function createRequestDb<
   TRelations extends AnyRelations = EmptyRelations,
 >(options: CreateRequestDbOptions<TRelations>): RequestDb<TRelations> {
   const { bearer, connectionString, source, supabase, ...config } = options
-  // The `source` each handle was built with, so a twin built from a context
-  // keeps it whatever shape the context has by then.
+  // The `source` each handle was built with, so a read-only client built
+  // from a context keeps it whatever shape the context has by then.
   const sources = new WeakMap<object, string | undefined>()
   const sourceOf = (context: RequestContext<TRelations>) =>
     sources.has(context.db) ? sources.get(context.db) : source
@@ -227,7 +231,7 @@ export function createRequestDb<
     sources.set(db, dbSource)
     return db
   }
-  const readOnlyContext = <TContext extends RequestContext<TRelations>>(
+  const toReadOnlyContext = <TContext extends RequestContext<TRelations>>(
     context: TContext
   ): TContext => ({
     ...context,
@@ -314,12 +318,12 @@ export function createRequestDb<
   }
 
   return {
-    defineAction: createDefineAction(getRequestContext, readOnlyContext),
-    defineFormAction: createDefineFormAction(
+    defineFormMutation: createDefineFormMutation(
       getRequestContext,
-      readOnlyContext
+      toReadOnlyContext
     ),
-    defineQuery: createDefineQuery(getRequestContext, readOnlyContext),
+    defineMutation: createDefineMutation(getRequestContext, toReadOnlyContext),
+    defineQuery: createDefineQuery(getRequestContext, toReadOnlyContext),
     getBearerContext,
     getRequestContext,
     getRequestDb: async () => (await getRequestContext()).db,

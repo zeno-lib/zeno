@@ -1,15 +1,18 @@
-import type { ActionIssue, ActionResult } from "./action-result.ts"
-import { FieldValidationError, toActionError } from "./action-result.ts"
+import type { FormMutationResult, SchemaIssue } from "./form-mutation-result.ts"
+import {
+  FieldValidationError,
+  toFormMutationError,
+} from "./form-mutation-result.ts"
 import type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
 import { describePage, toPageLimits, withPageSchema } from "./pages.ts"
 
 /**
- * The slice of a schema `defineAction` needs: a throwing `parse`, plus the
- * Standard Schema `types` marker it reads the caller-facing input type from.
- * Zod 4 schemas satisfy it as they are; so does anything else that implements
- * Standard Schema and exposes `parse`.
+ * The slice of a schema `defineQuery` and `defineMutation` need: a throwing
+ * `parse`, plus the Standard Schema `types` marker they read the caller-facing
+ * input type from. Zod 4 schemas satisfy it as they are; so does anything else
+ * that implements Standard Schema and exposes `parse`.
  */
-export interface ActionSchema<TInput, TOutput> {
+export interface DefinitionSchema<TInput, TOutput> {
   readonly "~standard": {
     readonly types?:
       | { readonly input: TInput; readonly output: TOutput }
@@ -18,14 +21,19 @@ export interface ActionSchema<TInput, TOutput> {
   parse: (input: unknown) => TOutput
 }
 
-/** What a request context must carry for `defineAction` to hand it over. */
-export interface ActionContext<TDb> {
+/**
+ * What a request context must carry for `defineQuery`, `defineMutation` and
+ * `defineFormMutation` to hand it over.
+ */
+export interface DefinitionContext<TDb> {
   readonly db: TDb
 }
 
-/** An action's body: the RLS-bound `db`, the parsed input, and the context. */
-export type ActionHandler<
-  TContext extends ActionContext<unknown>,
+/**
+ * A definition's body: the RLS-bound `db`, the parsed input, and the context.
+ */
+export type DefinitionHandler<
+  TContext extends DefinitionContext<unknown>,
   TOutput,
   TResult,
 > = (
@@ -35,10 +43,10 @@ export type ActionHandler<
 ) => TResult | Promise<TResult>
 
 /**
- * What an action resolves to: the handler's result, with `undefined` (and
- * `void`) replaced by `null`.
+ * What `defineQuery` and `defineMutation` resolve to: the handler's result,
+ * with `undefined` (and `void`) replaced by `null`.
  */
-export type ActionValue<TResult> = undefined extends TResult
+export type DefinitionValue<TResult> = undefined extends TResult
   ? Exclude<Exclude<TResult, undefined>, void> | null
   : TResult
 
@@ -46,9 +54,9 @@ export type ActionValue<TResult> = undefined extends TResult
 export type ChangeValue = string | number | boolean | null
 
 /**
- * What a write is about to change, for an approval step to show before it
+ * What a mutation is about to change, for an approval step to show before it
  * runs: the record as the user knows it, and each field it moves, old → new.
- * A field the write creates has `from: null`.
+ * A field the mutation creates has `from: null`.
  */
 export interface ChangeDescription {
   readonly changes: readonly {
@@ -61,57 +69,71 @@ export interface ChangeDescription {
 }
 
 /**
- * Reads, under the caller's RLS, what a write would change. The definition's
- * `describe` calls it with the parsed input, before the write runs, on a
- * read-only `db`. Wrap several reads in `db.transaction` for one snapshot.
+ * Reads, under the caller's RLS, what a mutation would change. The
+ * definition's `describe` calls it with the parsed input, before the mutation
+ * runs, on a read-only `db`. Wrap several reads in `db.transaction` for one
+ * snapshot.
  */
-export type DescribeChange<TContext extends ActionContext<unknown>, TOutput> = (
+export type DescribeChange<
+  TContext extends DefinitionContext<unknown>,
+  TOutput,
+> = (
   db: TContext["db"],
   input: TOutput,
   context: TContext
 ) => ChangeDescription | Promise<ChangeDescription>
 
 /**
- * Decides whether the caller may run a write. It gets what `DescribeChange`
- * gets, and runs after the input parses and the context resolves, before the
- * handler (and before `describeChange` on `definition.describe`). Resolve
- * `false` to refuse: `defineAction` then throws an `ActionNotAllowedError` and
- * `defineFormAction` resolves to a form error.
+ * Decides whether the caller may run a mutation. It gets what
+ * `DescribeChange` gets, and runs after the input parses and the context
+ * resolves, before the handler (and before `describeChange` on
+ * `definition.describe`). Resolve `false` to refuse: `defineMutation` then
+ * throws a `MutationNotAllowedError` and `defineFormMutation` resolves to a
+ * form error.
  */
-export type AllowAction<TContext extends ActionContext<unknown>, TOutput> = (
+export type AllowMutation<
+  TContext extends DefinitionContext<unknown>,
+  TOutput,
+> = (
   db: TContext["db"],
   input: TOutput,
   context: TContext
 ) => boolean | Promise<boolean>
 
 /**
- * The handler of a positional `defineAction` or `defineFormAction` with an
+ * The handler of a positional `defineMutation` or `defineFormMutation` with an
  * `allow` check: `run` is the function the plain form takes.
  */
-export interface GuardedActionHandler<
-  TContext extends ActionContext<unknown>,
+export interface GuardedMutationHandler<
+  TContext extends DefinitionContext<unknown>,
   TOutput,
   TResult,
 > {
-  allow: AllowAction<TContext, TOutput>
-  run: ActionHandler<TContext, TOutput, TResult>
+  allow: AllowMutation<TContext, TOutput>
+  run: DefinitionHandler<TContext, TOutput, TResult>
 }
 
-/** What a refused write throws, or a form action turns into a form error. */
-export class ActionNotAllowedError extends Error {
+/**
+ * What a refused mutation throws, or a form mutation turns into a form error.
+ * Its message says "action", the plain word for the person a form shows it to.
+ */
+export class MutationNotAllowedError extends Error {
   constructor() {
     super("This action is not allowed")
-    this.name = "ActionNotAllowedError"
+    this.name = "MutationNotAllowedError"
   }
 }
 
-async function assertAllowed<TContext extends ActionContext<unknown>, TOutput>(
-  allow: AllowAction<TContext, TOutput> | undefined,
+async function assertAllowed<
+  TContext extends DefinitionContext<unknown>,
+  TOutput,
+>(
+  allow: AllowMutation<TContext, TOutput> | undefined,
   input: TOutput,
   context: TContext
 ) {
   if (allow && !(await allow(context.db, input, context))) {
-    throw new ActionNotAllowedError()
+    throw new MutationNotAllowedError()
   }
 }
 
@@ -121,15 +143,15 @@ async function assertAllowed<TContext extends ActionContext<unknown>, TOutput>(
  * letters, digits, `_` or `-`.
  */
 export interface QueryOptions<
-  TContext extends ActionContext<unknown>,
+  TContext extends DefinitionContext<unknown>,
   TInput,
   TOutput,
   TResult,
 > {
   description: string
   name: string
-  run: ActionHandler<TContext, TOutput, TResult>
-  schema: ActionSchema<TInput, TOutput>
+  run: DefinitionHandler<TContext, TOutput, TResult>
+  schema: DefinitionSchema<TInput, TOutput>
 }
 
 /**
@@ -139,42 +161,42 @@ export interface QueryOptions<
  * `paged: true` takes the default bounds.
  */
 export interface PagedQueryOptions<
-  TContext extends ActionContext<unknown>,
+  TContext extends DefinitionContext<unknown>,
   TInput,
   TOutput,
   TResult extends Page<unknown>,
 > extends Omit<QueryOptions<TContext, TInput, TOutput, TResult>, "run"> {
   paged: true | PageOptions
-  run: ActionHandler<TContext, TOutput & PageInput, TResult>
+  run: DefinitionHandler<TContext, TOutput & PageInput, TResult>
 }
 
 /**
- * The object form of `defineAction`: a query's fields, plus `describeChange`
+ * The object form of `defineMutation`: a query's fields, plus `describeChange`
  * and `allow`.
  */
-export interface ActionOptions<
-  TContext extends ActionContext<unknown>,
+export interface MutationOptions<
+  TContext extends DefinitionContext<unknown>,
   TInput,
   TOutput,
   TResult,
 > extends QueryOptions<TContext, TInput, TOutput, TResult> {
-  allow?: AllowAction<TContext, TOutput>
+  allow?: AllowMutation<TContext, TOutput>
   describeChange?: DescribeChange<TContext, TOutput>
 }
 
-/** The object form of `defineFormAction`, with its validating schema. */
-export interface FormActionOptions<
-  TContext extends ActionContext<unknown>,
+/** The object form of `defineFormMutation`, with its validating schema. */
+export interface FormMutationOptions<
+  TContext extends DefinitionContext<unknown>,
   TInput,
   TOutput,
   TResult,
 > {
-  allow?: AllowAction<TContext, TOutput>
+  allow?: AllowMutation<TContext, TOutput>
   describeChange?: DescribeChange<TContext, TOutput>
   description: string
   name: string
-  run: ActionHandler<TContext, TOutput, TResult>
-  schema: FormActionSchema<TInput, TOutput>
+  run: DefinitionHandler<TContext, TOutput, TResult>
+  schema: FormMutationSchema<TInput, TOutput>
 }
 
 /**
@@ -182,16 +204,19 @@ export interface FormActionOptions<
  * can describe it to a model and run it for a caller of its own. `invoke`
  * behaves exactly like the export, with the context passed in instead of the
  * request's: parse, then `run`, then `undefined` → `null`. A query runs in a
- * read-only transaction, so a `run` that writes fails instead of skipping the
- * approval `readOnly` lets a host skip.
+ * read-only transaction, so a `run` that writes fails instead of slipping past
+ * the host's own permission prompt, which `readOnly` lets a host skip.
  */
 export interface QueryDefinition<
-  TContext extends ActionContext<unknown>,
+  TContext extends DefinitionContext<unknown>,
   TInput,
   TOutput,
   TResult,
 > extends QueryOptions<TContext, TInput, TOutput, TResult> {
-  invoke: (input: unknown, context: TContext) => Promise<ActionValue<TResult>>
+  invoke: (
+    input: unknown,
+    context: TContext
+  ) => Promise<DefinitionValue<TResult>>
   readonly kind: "query"
   /**
    * The bounds of `limit` and `offset` on a paged read, which its schema
@@ -202,37 +227,18 @@ export interface QueryDefinition<
 }
 
 /**
- * `QueryDefinition` for a write. A write always needs the user's approval:
- * `describe` parses the input as `invoke` would, runs `allow` on the
- * read-only context (throwing an `ActionNotAllowedError` on `false`), then
- * resolves to what `describeChange` reads, or `null` without one.
+ * The counterpart of `QueryDefinition` for a mutation. A mutation always
+ * needs the user's approval: `describe` parses the input as `invoke` would,
+ * runs `allow` on the read-only context (throwing a `MutationNotAllowedError`
+ * on `false`), then resolves to what `describeChange` reads, or `null`
+ * without one.
  */
-export interface ActionDefinition<
-  TContext extends ActionContext<unknown>,
+export interface MutationDefinition<
+  TContext extends DefinitionContext<unknown>,
   TInput,
   TOutput,
   TResult,
-> extends ActionOptions<TContext, TInput, TOutput, TResult> {
-  describe: (
-    input: unknown,
-    context: TContext
-  ) => Promise<ChangeDescription | null>
-  invoke: (input: unknown, context: TContext) => Promise<ActionValue<TResult>>
-  readonly kind: "action"
-  readonly readOnly: false
-}
-
-/**
- * `ActionDefinition` for a form write: `invoke` resolves to an `ActionResult`,
- * and `describe` throws a `FieldValidationError` for input the schema refuses,
- * and an `ActionNotAllowedError` when `allow` refuses.
- */
-export interface FormActionDefinition<
-  TContext extends ActionContext<unknown>,
-  TInput,
-  TOutput,
-  TResult,
-> extends FormActionOptions<TContext, TInput, TOutput, TResult> {
+> extends MutationOptions<TContext, TInput, TOutput, TResult> {
   describe: (
     input: unknown,
     context: TContext
@@ -240,22 +246,48 @@ export interface FormActionDefinition<
   invoke: (
     input: unknown,
     context: TContext
-  ) => Promise<ActionResult<Awaited<TResult>>>
-  readonly kind: "formAction"
+  ) => Promise<DefinitionValue<TResult>>
+  readonly kind: "mutation"
+  readonly readOnly: false
+}
+
+/**
+ * `MutationDefinition` for a form mutation: `invoke` resolves to a
+ * `FormMutationResult`, and `describe` throws a `FieldValidationError` for
+ * input the schema refuses, and a `MutationNotAllowedError` when `allow`
+ * refuses.
+ */
+export interface FormMutationDefinition<
+  TContext extends DefinitionContext<unknown>,
+  TInput,
+  TOutput,
+  TResult,
+> extends FormMutationOptions<TContext, TInput, TOutput, TResult> {
+  describe: (
+    input: unknown,
+    context: TContext
+  ) => Promise<ChangeDescription | null>
+  invoke: (
+    input: unknown,
+    context: TContext
+  ) => Promise<FormMutationResult<Awaited<TResult>>>
+  readonly kind: "formMutation"
   readonly readOnly: false
 }
 
 /**
  * An export built from the object form. The definition sits on its own key
- * because a function's `name` is read-only; the key is non-enumerable and
- * survives `"use server"` for the server code that imports the export.
+ * because a function's `name` is read-only. The key is non-enumerable. Code
+ * that reads it, such as a tool list, imports the export from `queries.ts` or
+ * `mutations.ts`, not from the `"use server"` file, whose exports are the
+ * browser's endpoints.
  */
 export type Defined<TFunction, TDefinition> = TFunction & {
   readonly definition: TDefinition
 }
 
 /**
- * A write definition built with a `describeChange`, typed as having one. A
+ * A mutation definition built with a `describeChange`, typed as having one. A
  * tool list that must show every change before it runs (`@zeno-lib/ai`)
  * requires it.
  */
@@ -265,56 +297,57 @@ export type Described<TDefinition extends { describeChange?: unknown }> =
   }
 
 /**
- * `defineAction(schema, handler)` returns the server action itself: an async
- * function that parses its argument, resolves the request context, then calls
- * `handler(db, input, context)`. A handler that resolves to `undefined`, such
- * as a Drizzle `findFirst` that matched no row, makes the action resolve to
- * `null`, because TanStack Query rejects a query whose function resolves to
- * `undefined`.
+ * `defineMutation(schema, handler)` returns an async function that parses its
+ * argument, resolves the request context, then calls
+ * `handler(db, input, context)`. A `"use server"` file that exports it makes it
+ * a server action. A handler that resolves to `undefined`, such as a Drizzle
+ * `findFirst` that matched no row, makes it resolve to `null`, because
+ * TanStack Query rejects a query whose function resolves to `undefined`.
  *
- * `defineAction({ name, description, schema, run, describeChange })` returns
- * the same action, with an `ActionDefinition` on its `definition` key.
+ * `defineMutation({ name, description, schema, run, describeChange })` returns
+ * the same function, with a `MutationDefinition` on its `definition` key.
  *
  * Either form takes an `allow` check, which runs after the parse and before
  * the handler. The positional form takes it with its handler:
- * `defineAction(schema, { allow, run })`.
+ * `defineMutation(schema, { allow, run })`.
  */
-export interface DefineAction<TContext extends ActionContext<unknown>> {
+export interface DefineMutation<TContext extends DefinitionContext<unknown>> {
   <TInput, TOutput, TResult>(
-    schema: ActionSchema<TInput, TOutput>,
+    schema: DefinitionSchema<TInput, TOutput>,
     handler:
-      | ActionHandler<TContext, TOutput, TResult>
-      | GuardedActionHandler<TContext, TOutput, TResult>
-  ): (input: TInput) => Promise<ActionValue<TResult>>
+      | DefinitionHandler<TContext, TOutput, TResult>
+      | GuardedMutationHandler<TContext, TOutput, TResult>
+  ): (input: TInput) => Promise<DefinitionValue<TResult>>
   <TInput, TOutput, TResult>(
-    options: ActionOptions<TContext, TInput, TOutput, TResult> & {
+    options: MutationOptions<TContext, TInput, TOutput, TResult> & {
       describeChange: DescribeChange<TContext, TOutput>
     }
   ): Defined<
-    (input: TInput) => Promise<ActionValue<TResult>>,
-    Described<ActionDefinition<TContext, TInput, TOutput, TResult>>
+    (input: TInput) => Promise<DefinitionValue<TResult>>,
+    Described<MutationDefinition<TContext, TInput, TOutput, TResult>>
   >
   <TInput, TOutput, TResult>(
-    options: ActionOptions<TContext, TInput, TOutput, TResult>
+    options: MutationOptions<TContext, TInput, TOutput, TResult>
   ): Defined<
-    (input: TInput) => Promise<ActionValue<TResult>>,
-    ActionDefinition<TContext, TInput, TOutput, TResult>
+    (input: TInput) => Promise<DefinitionValue<TResult>>,
+    MutationDefinition<TContext, TInput, TOutput, TResult>
   >
 }
 
 /**
- * `defineAction` for a read. The object form,
- * `defineQuery({ name, description, schema, run })`, marks it read-only.
+ * The builder for a query. Its positional form works as `defineMutation`'s;
+ * the object form, `defineQuery({ name, description, schema, run })`, marks it
+ * read-only.
  */
-export interface DefineQuery<TContext extends ActionContext<unknown>> {
+export interface DefineQuery<TContext extends DefinitionContext<unknown>> {
   <TInput, TOutput, TResult>(
-    schema: ActionSchema<TInput, TOutput>,
-    handler: ActionHandler<TContext, TOutput, TResult>
-  ): (input: TInput) => Promise<ActionValue<TResult>>
+    schema: DefinitionSchema<TInput, TOutput>,
+    handler: DefinitionHandler<TContext, TOutput, TResult>
+  ): (input: TInput) => Promise<DefinitionValue<TResult>>
   <TInput, TOutput, TResult extends Page<unknown>>(
     options: PagedQueryOptions<TContext, TInput, TOutput, TResult>
   ): Defined<
-    (input: TInput & Partial<PageInput>) => Promise<ActionValue<TResult>>,
+    (input: TInput & Partial<PageInput>) => Promise<DefinitionValue<TResult>>,
     QueryDefinition<
       TContext,
       TInput & Partial<PageInput>,
@@ -331,7 +364,7 @@ export interface DefineQuery<TContext extends ActionContext<unknown>> {
       readonly paged?: undefined
     }
   ): Defined<
-    (input: TInput) => Promise<ActionValue<TResult>>,
+    (input: TInput) => Promise<DefinitionValue<TResult>>,
     QueryDefinition<TContext, TInput, TOutput, TResult>
   >
 }
@@ -342,7 +375,7 @@ const DEFINITION_NAME = /^[A-Za-z0-9_-]{1,64}$/u
 // Checks the name when the module loads, rather than when a tool list first
 // reaches a model, and puts the definition on its non-enumerable key.
 function withDefinition<TFunction extends object, TDefinition>(
-  action: TFunction,
+  exported: TFunction,
   definition: TDefinition & { name: string }
 ): Defined<TFunction, TDefinition> {
   if (!DEFINITION_NAME.test(definition.name)) {
@@ -350,7 +383,7 @@ function withDefinition<TFunction extends object, TDefinition>(
       `"${definition.name}" is not a valid definition name: use 1 to 64 letters, digits, "_" or "-"`
     )
   }
-  return Object.defineProperty(action, "definition", {
+  return Object.defineProperty(exported, "definition", {
     value: Object.freeze(definition),
   }) as Defined<TFunction, TDefinition>
 }
@@ -358,66 +391,66 @@ function withDefinition<TFunction extends object, TDefinition>(
 // Parse, then resolve the context, then check `allow`, then run: the order both
 // the export and `invoke` follow.
 function createRunner<
-  TContext extends ActionContext<unknown>,
+  TContext extends DefinitionContext<unknown>,
   TOutput,
   TResult,
 >(
-  schema: ActionSchema<unknown, TOutput>,
-  handler: ActionHandler<TContext, TOutput, TResult>,
-  allow?: AllowAction<TContext, TOutput>
+  schema: DefinitionSchema<unknown, TOutput>,
+  handler: DefinitionHandler<TContext, TOutput, TResult>,
+  allow?: AllowMutation<TContext, TOutput>
 ) {
   return async (
     input: unknown,
     getContext: () => TContext | Promise<TContext>
-  ): Promise<ActionValue<TResult>> => {
+  ): Promise<DefinitionValue<TResult>> => {
     const parsed = schema.parse(input)
     const context = await getContext()
     await assertAllowed(allow, parsed, context)
     const result = await handler(context.db, parsed, context)
 
-    return (result ?? null) as ActionValue<TResult>
+    return (result ?? null) as DefinitionValue<TResult>
   }
 }
 
-type DefinitionKind = "action" | "formAction" | "query"
+type DefinitionKind = "mutation" | "formMutation" | "query"
 
-type AnySchema = ActionSchema<unknown, unknown> &
-  FormActionSchema<unknown, unknown>
+type AnySchema = DefinitionSchema<unknown, unknown> &
+  FormMutationSchema<unknown, unknown>
 
-type AnyOptions<TContext extends ActionContext<unknown>> = Omit<
-  ActionOptions<TContext, unknown, unknown, unknown>,
+type AnyOptions<TContext extends DefinitionContext<unknown>> = Omit<
+  MutationOptions<TContext, unknown, unknown, unknown>,
   "schema"
 > & { paged?: true | PageOptions; schema: AnySchema }
 
 // What sets the builders apart: how they parse and how they run.
 const PARSERS = {
-  action: (schema: AnySchema, input: unknown) => schema.parse(input),
-  formAction: async (schema: AnySchema, input: unknown) => {
+  formMutation: async (schema: AnySchema, input: unknown) => {
     const parsed = await schema["~standard"].validate(input)
     if (parsed.issues) {
-      const { fieldErrors, formErrors } = toActionError(parsed.issues)
+      const { fieldErrors, formErrors } = toFormMutationError(parsed.issues)
       throw new FieldValidationError(fieldErrors, { formErrors })
     }
     return parsed.value
   },
+  mutation: (schema: AnySchema, input: unknown) => schema.parse(input),
   query: (schema: AnySchema, input: unknown) => schema.parse(input),
 }
 
 const RUNNERS = {
-  action: createRunner,
-  formAction: createFormRunner,
+  formMutation: createFormRunner,
+  mutation: createRunner,
   query: createRunner,
 }
 
-function bindDefinition<TContext extends ActionContext<unknown>>(
+function bindDefinition<TContext extends DefinitionContext<unknown>>(
   getContext: () => Promise<TContext>,
   kind: DefinitionKind,
-  readOnlyContext: (context: TContext) => TContext
+  toReadOnlyContext: (context: TContext) => TContext
 ) {
   const createRun = RUNNERS[kind] as (
     schema: AnySchema,
-    handler: ActionHandler<TContext, unknown, unknown>,
-    allow?: AllowAction<TContext, unknown>
+    handler: DefinitionHandler<TContext, unknown, unknown>,
+    allow?: AllowMutation<TContext, unknown>
   ) => (
     input: unknown,
     getContext: () => TContext | Promise<TContext>
@@ -427,8 +460,8 @@ function bindDefinition<TContext extends ActionContext<unknown>>(
   return (
     schemaOrOptions: AnySchema | AnyOptions<TContext>,
     handler?:
-      | ActionHandler<TContext, unknown, unknown>
-      | GuardedActionHandler<TContext, unknown, unknown>
+      | DefinitionHandler<TContext, unknown, unknown>
+      | GuardedMutationHandler<TContext, unknown, unknown>
   ) => {
     if (handler) {
       const schema = schemaOrOptions as AnySchema
@@ -452,14 +485,14 @@ function bindDefinition<TContext extends ActionContext<unknown>>(
     }
     const run = createRun(options.schema, options.run, allow)
     const prepare =
-      kind === "query" ? readOnlyContext : (context: TContext) => context
+      kind === "query" ? toReadOnlyContext : (context: TContext) => context
     const describeChange = kind === "query" ? undefined : options.describeChange
     const describe = async (input: unknown, context: TContext) => {
       const parsed = await parse(options.schema, input)
-      const readOnly = readOnlyContext(context)
-      await assertAllowed(allow, parsed, readOnly)
+      const readOnlyContext = toReadOnlyContext(context)
+      await assertAllowed(allow, parsed, readOnlyContext)
       return describeChange
-        ? describeChange(readOnly.db, parsed, readOnly)
+        ? describeChange(readOnlyContext.db, parsed, readOnlyContext)
         : null
     }
 
@@ -484,47 +517,49 @@ function bindDefinition<TContext extends ActionContext<unknown>>(
 }
 
 /**
- * Binds `defineAction` to a request-context resolver. Deliberately not a
- * `"use server"` module: it only returns a function, and the app file that
- * exports the result is the one that carries the directive.
+ * Binds `defineMutation` to a request-context resolver. Deliberately not a
+ * `"use server"` module: it only returns a function. The app's `mutations.ts`
+ * exports what it builds, and a `"use server"` file (`actions.ts`) exports
+ * again those the browser calls.
  *
  * Input is parsed before the context is resolved, so a malformed call fails
  * without a session round trip, and the handler never sees an unparsed value.
- * `readOnlyContext` gives a context's read-only twin, which `describe` reads
- * through.
+ * `toReadOnlyContext` gives the read-only context `describe` reads through.
  */
-export function createDefineAction<TContext extends ActionContext<unknown>>(
+export function createDefineMutation<
+  TContext extends DefinitionContext<unknown>,
+>(
   getContext: () => Promise<TContext>,
-  readOnlyContext: (context: TContext) => TContext
-): DefineAction<TContext> {
+  toReadOnlyContext: (context: TContext) => TContext
+): DefineMutation<TContext> {
   return bindDefinition(
     getContext,
-    "action",
-    readOnlyContext
-  ) as DefineAction<TContext>
+    "mutation",
+    toReadOnlyContext
+  ) as DefineMutation<TContext>
 }
 
 /**
- * Binds `defineQuery` to a request-context resolver, as `createDefineAction`.
- * The object form runs every call through `readOnlyContext`.
+ * Binds `defineQuery` to a request-context resolver, as `createDefineMutation`.
+ * The object form runs every call through `toReadOnlyContext`.
  */
-export function createDefineQuery<TContext extends ActionContext<unknown>>(
+export function createDefineQuery<TContext extends DefinitionContext<unknown>>(
   getContext: () => Promise<TContext>,
-  readOnlyContext: (context: TContext) => TContext
+  toReadOnlyContext: (context: TContext) => TContext
 ): DefineQuery<TContext> {
   return bindDefinition(
     getContext,
     "query",
-    readOnlyContext
+    toReadOnlyContext
   ) as DefineQuery<TContext>
 }
 
 /**
- * The schema `defineFormAction` needs: the Standard Schema `validate`, which
+ * The schema `defineFormMutation` needs: the Standard Schema `validate`, which
  * reports failures as issues with paths instead of throwing. Zod 4 schemas
  * satisfy it as they are.
  */
-export interface FormActionSchema<TInput, TOutput> {
+export interface FormMutationSchema<TInput, TOutput> {
   readonly "~standard": {
     readonly types?:
       | { readonly input: TInput; readonly output: TOutput }
@@ -532,85 +567,90 @@ export interface FormActionSchema<TInput, TOutput> {
     readonly validate: (
       value: unknown
     ) =>
-      | FormActionSchemaResult<TOutput>
-      | Promise<FormActionSchemaResult<TOutput>>
+      | FormMutationSchemaResult<TOutput>
+      | Promise<FormMutationSchemaResult<TOutput>>
   }
 }
 
-type FormActionSchemaResult<TOutput> =
+type FormMutationSchemaResult<TOutput> =
   | { readonly value: TOutput; readonly issues?: undefined }
-  | { readonly issues: readonly ActionIssue[] }
+  | { readonly issues: readonly SchemaIssue[] }
 
 /**
- * `defineFormAction(schema, handler)` is `defineAction` for a form: the action
- * resolves to an `ActionResult` instead of throwing on invalid input, so field
- * errors survive Next.js's production redaction of thrown messages. The object
- * form puts a `FormActionDefinition` on the action's `definition` key.
+ * `defineFormMutation(schema, handler)` is `defineMutation` for a form: it
+ * resolves to a `FormMutationResult` instead of throwing on invalid input, so
+ * field errors survive Next.js's production redaction of thrown messages. The
+ * object form puts a `FormMutationDefinition` on the function's `definition`
+ * key.
  */
-export interface DefineFormAction<TContext extends ActionContext<unknown>> {
+export interface DefineFormMutation<
+  TContext extends DefinitionContext<unknown>,
+> {
   <TInput, TOutput, TResult>(
-    schema: FormActionSchema<TInput, TOutput>,
+    schema: FormMutationSchema<TInput, TOutput>,
     handler:
-      | ActionHandler<TContext, TOutput, TResult>
-      | GuardedActionHandler<TContext, TOutput, TResult>
-  ): (input: TInput) => Promise<ActionResult<Awaited<TResult>>>
+      | DefinitionHandler<TContext, TOutput, TResult>
+      | GuardedMutationHandler<TContext, TOutput, TResult>
+  ): (input: TInput) => Promise<FormMutationResult<Awaited<TResult>>>
   <TInput, TOutput, TResult>(
-    options: FormActionOptions<TContext, TInput, TOutput, TResult> & {
+    options: FormMutationOptions<TContext, TInput, TOutput, TResult> & {
       describeChange: DescribeChange<TContext, TOutput>
     }
   ): Defined<
-    (input: TInput) => Promise<ActionResult<Awaited<TResult>>>,
-    Described<FormActionDefinition<TContext, TInput, TOutput, TResult>>
+    (input: TInput) => Promise<FormMutationResult<Awaited<TResult>>>,
+    Described<FormMutationDefinition<TContext, TInput, TOutput, TResult>>
   >
   <TInput, TOutput, TResult>(
-    options: FormActionOptions<TContext, TInput, TOutput, TResult>
+    options: FormMutationOptions<TContext, TInput, TOutput, TResult>
   ): Defined<
-    (input: TInput) => Promise<ActionResult<Awaited<TResult>>>,
-    FormActionDefinition<TContext, TInput, TOutput, TResult>
+    (input: TInput) => Promise<FormMutationResult<Awaited<TResult>>>,
+    FormMutationDefinition<TContext, TInput, TOutput, TResult>
   >
 }
 
 /**
- * Binds `defineFormAction` to a request-context resolver. Same order as
- * `createDefineAction` (validate, then resolve the context, then run the
+ * Binds `defineFormMutation` to a request-context resolver. Same order as
+ * `createDefineMutation` (validate, then resolve the context, then run the
  * handler), but two failures come back as `{ ok: false, error }`: schema
  * issues, and a `FieldValidationError` thrown by the handler. Everything else
  * (an `UnauthenticatedError`, a database error) still throws.
  */
-export function createDefineFormAction<TContext extends ActionContext<unknown>>(
+export function createDefineFormMutation<
+  TContext extends DefinitionContext<unknown>,
+>(
   getContext: () => Promise<TContext>,
-  readOnlyContext: (context: TContext) => TContext
-): DefineFormAction<TContext> {
+  toReadOnlyContext: (context: TContext) => TContext
+): DefineFormMutation<TContext> {
   return bindDefinition(
     getContext,
-    "formAction",
-    readOnlyContext
-  ) as DefineFormAction<TContext>
+    "formMutation",
+    toReadOnlyContext
+  ) as DefineFormMutation<TContext>
 }
 
 function createFormRunner<
-  TContext extends ActionContext<unknown>,
+  TContext extends DefinitionContext<unknown>,
   TOutput,
   TResult,
 >(
-  schema: FormActionSchema<unknown, TOutput>,
-  handler: ActionHandler<TContext, TOutput, TResult>,
-  allow?: AllowAction<TContext, TOutput>
+  schema: FormMutationSchema<unknown, TOutput>,
+  handler: DefinitionHandler<TContext, TOutput, TResult>,
+  allow?: AllowMutation<TContext, TOutput>
 ) {
   return async (
     input: unknown,
     getContext: () => TContext | Promise<TContext>
-  ): Promise<ActionResult<Awaited<TResult>>> => {
+  ): Promise<FormMutationResult<Awaited<TResult>>> => {
     const parsed = await schema["~standard"].validate(input)
     if (parsed.issues) {
-      return { error: toActionError(parsed.issues), ok: false }
+      return { error: toFormMutationError(parsed.issues), ok: false }
     }
     const context = await getContext()
     if (allow && !(await allow(context.db, parsed.value, context))) {
       return {
         error: {
           fieldErrors: {},
-          formErrors: [new ActionNotAllowedError().message],
+          formErrors: [new MutationNotAllowedError().message],
         },
         ok: false,
       }
@@ -623,7 +663,7 @@ function createFormRunner<
       }
     } catch (error) {
       if (error instanceof FieldValidationError) {
-        return { error: error.toActionError(), ok: false }
+        return { error: error.toFormMutationError(), ok: false }
       }
       throw error
     }

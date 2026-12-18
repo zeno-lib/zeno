@@ -6,9 +6,9 @@ import {
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server"
 import type { ChangeDescription } from "@zeno-lib/db/next"
 import type {
+  AgentMutation,
+  AgentMutationDefinition,
   AgentQuery,
-  AgentTool,
-  AgentWriteDefinition,
 } from "./agent-tools.ts"
 import { checkAgentTools, formatChange, schemaParts } from "./agent-tools.ts"
 import { cardHtml } from "./approval-card/html.ts"
@@ -29,14 +29,8 @@ import {
   startsFrom,
 } from "./proposal.ts"
 
-/** A write agent tool: a `defineAction` or `defineFormAction` object-form export with a `describeChange`. */
-export type AgentWrite<TContext> = AgentTool<
-  TContext,
-  AgentWriteDefinition<TContext>
->
-
 /** A context that names its user, as `getBearerContext`'s does. */
-export type McpWriterContext = {
+export type McpMutationContext = {
   readonly claims: { readonly sub: string }
 }
 
@@ -44,7 +38,7 @@ export type McpWriterContext = {
 export type UsedProposal = {
   /** Unique per proposal. */
   readonly id: string
-  /** The write's name. */
+  /** The mutation's name. */
   readonly tool: string
   /** The user who confirmed it: `claims.sub`. */
   readonly user: string
@@ -52,14 +46,11 @@ export type UsedProposal = {
   readonly expiresAt: Date
 }
 
-/** `createMcpRoute`'s `writes`: writes the user confirms in a card first. */
-export type McpWrites<TContext> = {
-  /**
-   * The writes to serve: `defineAction` or `defineFormAction` object-form
-   * exports, each with a `describeChange`. Each becomes a tool that only
-   * proposes its change; the user's Confirm in the card applies it.
-   */
-  tools: readonly AgentWrite<TContext>[]
+/**
+ * `createMcpRoute`'s `approval`: the settings of the step where the user
+ * approves a mutation's change in a card before it runs.
+ */
+export type McpApproval<TContext> = {
   /**
    * The server secret that signs proposals, at least 32 characters, from
    * config (`openssl rand -base64 32`). A list rotates it: the first signs,
@@ -74,21 +65,24 @@ export type McpWrites<TContext> = {
    *
    * It runs once the seal, the expiry and the user check out, before the
    * record is read again. So a proposal that turns out stale is used too (the
-   * card confirms the new change with a fresh one), and one whose write fails
-   * needs the change asked for again.
+   * card shows the new change with a fresh one, for a new Confirm), and one
+   * whose mutation fails needs the change asked for again.
    */
   markUsed: (
     proposal: UsedProposal,
     context: TContext
   ) => boolean | Promise<boolean>
-  /** How long a proposal stays confirmable, in seconds. Defaults to 600. */
+  /**
+   * How long the user has to approve a proposal, in seconds. Defaults to 600.
+   */
   ttlSeconds?: number
   /**
-   * Whether this caller gets the writes, per request: return `true` only for
-   * clients you know render MCP Apps cards and hide app-only tools from the
-   * model (from `context.via`, say). Without it, every caller gets them.
+   * Whether this caller gets the mutations, asked on each request (from
+   * `context.via`, say). Return `true` only for clients you know show MCP Apps
+   * cards and keep app-only tools and a result's `_meta` from their model.
+   * `false` serves the caller queries only: it never turns approval off.
    */
-  enabled?: (context: TContext) => boolean | Promise<boolean>
+  enabled: (context: TContext) => boolean | Promise<boolean>
 }
 
 /**
@@ -135,7 +129,8 @@ const validateApply: Validate = (value) =>
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
-// A form write's refusal: `{ ok: false, error: { formErrors, fieldErrors } }`.
+// What a form mutation refuses with:
+// `{ ok: false, error: { formErrors, fieldErrors } }`.
 const formRefusal = (value: unknown): string | null => {
   const result = value as {
     ok?: unknown
@@ -157,10 +152,10 @@ const formRefusal = (value: unknown): string | null => {
 }
 
 const userOf = (context: unknown): string => {
-  const sub = (context as Partial<McpWriterContext> | null)?.claims?.sub
+  const sub = (context as Partial<McpMutationContext> | null)?.claims?.sub
   if (typeof sub !== "string" || sub === "") {
     throw new TypeError(
-      "A write needs a context whose claims.sub names the user, as getBearerContext's does"
+      "A mutation needs a context whose claims.sub names the user, as getBearerContext's does"
     )
   }
   return sub
@@ -213,56 +208,70 @@ const attempt = async <T>(
   }
 }
 
-/** The writes of a route, checked once, registered per request. */
-export type RouteWrites<TContext> = {
-  enabled: (context: TContext) => Promise<boolean>
+/** The mutations of a route, checked once, registered per request. */
+export type PreparedMutations<TContext> = {
   register: (
     server: McpServer,
     context: TContext,
     reporting: CallReporting
   ) => void
+  enabled: (context: TContext) => Promise<boolean>
 }
 
 /**
- * Checks `writes` when the route is built: one tool per name across reads and
- * writes, a `describeChange` on every write, none named `apply_change`, and a
- * long enough secret.
+ * Checks `mutations` and `approval` when the route is built, so a mistake
+ * fails there and not on a request. It throws on an entry that isn't an
+ * object-form export, a query among the mutations, two tools with one name
+ * across queries and mutations, a mutation without `describeChange`, a schema
+ * that can't describe itself as JSON Schema, a tool named `apply_change`, a
+ * secret shorter than 32 characters, a `ttlSeconds` that isn't a positive
+ * number, and an `enabled` that isn't a function.
  */
-export function prepareWrites<TContext>(
-  reads: readonly AgentQuery<TContext>[],
-  writes: McpWrites<TContext>
-): RouteWrites<TContext> {
-  for (const { definition } of writes.tools) {
+export function prepareMutations<TContext>(
+  queries: readonly AgentQuery<TContext>[],
+  mutations: readonly AgentMutation<TContext>[],
+  approval: McpApproval<TContext>
+): PreparedMutations<TContext> {
+  for (const { definition } of mutations) {
     if (definition?.readOnly) {
-      throw new TypeError(`"${definition.name}" reads: serve it in tools`)
+      throw new TypeError(
+        `"${definition.name}" is a query: serve it in queries`
+      )
     }
   }
-  const all = [...reads, ...writes.tools]
+  const all = [...queries, ...mutations]
   checkAgentTools<TContext>(all)
   if (all.some(({ definition }) => definition.name === APPLY_TOOL)) {
     throw new TypeError(
-      `"${APPLY_TOOL}" is the name of the tool that applies a write`
+      `"${APPLY_TOOL}" is the name of the tool that applies a mutation`
     )
   }
   const secrets =
-    typeof writes.secret === "string" ? [writes.secret] : [...writes.secret]
+    typeof approval.secret === "string"
+      ? [approval.secret]
+      : [...approval.secret]
   if (
     secrets.length === 0 ||
     secrets.some((secret) => secret.length < MIN_SECRET_LENGTH)
   ) {
     throw new TypeError(
-      `writes.secret must be at least ${MIN_SECRET_LENGTH} characters`
+      `approval.secret must be at least ${MIN_SECRET_LENGTH} characters`
     )
   }
-  const ttlSeconds = writes.ttlSeconds ?? DEFAULT_TTL_SECONDS
+  const ttlSeconds = approval.ttlSeconds ?? DEFAULT_TTL_SECONDS
   if (!(Number.isFinite(ttlSeconds) && ttlSeconds > 0)) {
-    throw new TypeError("writes.ttlSeconds must be a positive number")
+    throw new TypeError("approval.ttlSeconds must be a positive number")
   }
   const ttlMs = ttlSeconds * 1000
+  // The type requires it, but a JavaScript caller or a cast can still leave it
+  // out, as 0.4.0 allowed, and every request would then fail, queries included.
+  if (typeof approval.enabled !== "function") {
+    throw new TypeError("approval.enabled must be a function")
+  }
   const seal = createProposalSeal(secrets)
   // Once per route: `schemaParts` checks the schema and keeps its JSON Schema.
-  const definitions = new Map(
-    writes.tools.map(({ definition }) => [
+  const mutationTools = new Map(
+    mutations.map(({ definition }) => [
       definition.name,
       { definition, ...schemaParts(definition) },
     ])
@@ -291,7 +300,7 @@ export function prepareWrites<TContext>(
   }
 
   type Opened = {
-    readonly definition: AgentWriteDefinition<TContext>
+    readonly definition: AgentMutationDefinition<TContext>
     readonly proposal: Proposal
     readonly user: string
   }
@@ -304,7 +313,7 @@ export function prepareWrites<TContext>(
     proposal: Proposal,
     context: TContext
   ): Promise<Opened | Answer> => {
-    const definition = definitions.get(proposal.tool)?.definition
+    const definition = mutationTools.get(proposal.tool)?.definition
     if (!definition) {
       return refused("invalid", "This proposal was not made by this server.")
     }
@@ -322,7 +331,7 @@ export function prepareWrites<TContext>(
       return refused("wrong-user", "This proposal was made for another user.")
     }
     const first = await attempt(() =>
-      writes.markUsed(
+      approval.markUsed(
         {
           expiresAt: new Date(proposal.expiresAt),
           id: proposal.id,
@@ -374,15 +383,15 @@ export function prepareWrites<TContext>(
         ),
       }
     }
-    const written = await attempt(() =>
+    const invoked = await attempt(() =>
       definition.invoke(proposal.input, context)
     )
-    if ("answer" in written) {
-      return written.answer
+    if ("answer" in invoked) {
+      return invoked.answer
     }
-    const refusal = formRefusal(written.value)
+    const refusal = formRefusal(invoked.value)
     return {
-      outcome: { ok: true, result: written.value },
+      outcome: { ok: true, result: invoked.value },
       result: refusal
         ? answer(
             { message: refusal, status: "failed" },
@@ -404,7 +413,7 @@ export function prepareWrites<TContext>(
       jsonSchema,
       validate,
     }: ReturnType<typeof schemaParts> & {
-      definition: AgentWriteDefinition<TContext>
+      definition: AgentMutationDefinition<TContext>
     }
   ) => {
     const toolName = definition.name
@@ -412,7 +421,7 @@ export function prepareWrites<TContext>(
       server,
       toolName,
       {
-        // It writes nothing: the write runs only from `apply_change`.
+        // It writes nothing: the mutation runs only from `apply_change`.
         _meta: { ui: { resourceUri: CARD_URI } },
         annotations: { openWorldHint: false, readOnlyHint: true },
         description: `${definition.description}\n\n${PROPOSE_NOTE}`,
@@ -422,7 +431,7 @@ export function prepareWrites<TContext>(
         let change: ChangeDescription | null
         let proposal: Awaited<ReturnType<typeof propose>>
         try {
-          // The user first: no record is read for a context that can't confirm.
+          // The user first: no record is read for a context that can't approve.
           const user = userOf(context)
           change = await definition.describe(input, context)
           if (!change) {
@@ -476,7 +485,7 @@ export function prepareWrites<TContext>(
         }
         await ended(
           APPLY_TOOL,
-          proposal && definitions.has(proposal.tool)
+          proposal && mutationTools.has(proposal.tool)
             ? {
                 input: proposal.input,
                 proposalId: proposal.id,
@@ -492,10 +501,10 @@ export function prepareWrites<TContext>(
   }
 
   return {
-    enabled: async (context) => (await writes.enabled?.(context)) ?? true,
+    enabled: async (context) => await approval.enabled(context),
     register: (server, context, reporting) => {
-      for (const write of definitions.values()) {
-        registerPropose(server, context, reporting, write)
+      for (const mutation of mutationTools.values()) {
+        registerPropose(server, context, reporting, mutation)
       }
       registerApply(server, context, reporting)
       registerAppResource(

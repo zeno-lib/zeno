@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import {
   FieldValidationError,
-  toActionError,
   toFieldName,
-} from "./action-result.ts"
+  toFormMutationError,
+} from "./form-mutation-result.ts"
 
 describe("toFieldName", () => {
   it("joins keys with dots and brackets array indices", () => {
@@ -26,7 +26,7 @@ describe("toFieldName", () => {
   })
 })
 
-describe("toActionError", () => {
+describe("toFormMutationError", () => {
   it("groups a Zod failure by field name and keeps path-less issues form-level", () => {
     const schema = z
       .object({
@@ -44,7 +44,7 @@ describe("toActionError", () => {
       throw new Error("expected a failure")
     }
 
-    expect(toActionError(result.error.issues)).toEqual({
+    expect(toFormMutationError(result.error.issues)).toEqual({
       fieldErrors: {
         "address.city": ["City required"],
         "owners[1].percentage": ["At most 100"],
@@ -55,7 +55,7 @@ describe("toActionError", () => {
 
   it("collects several messages for one field in order", () => {
     expect(
-      toActionError([
+      toFormMutationError([
         { message: "Too short", path: ["password"] },
         { message: "Needs a digit", path: ["password"] },
         { message: "Try again later" },
@@ -76,7 +76,7 @@ describe("FieldValidationError", () => {
 
     expect(error).toBeInstanceOf(Error)
     expect(error.name).toBe("FieldValidationError")
-    expect(error.toActionError()).toEqual({
+    expect(error.toFormMutationError()).toEqual({
       fieldErrors: { email: ["Taken"], "owners[0].name": ["A", "B"] },
       formErrors: ["Locked"],
     })

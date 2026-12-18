@@ -1,7 +1,7 @@
 // What a paged read takes and returns, shared by `findPage` (`./query`) and
 // the `paged` option of `defineQuery` (`./next`). Plain TypeScript: no Zod at
 // runtime, since Zod is only an optional peer.
-import type { ActionSchema } from "./definitions.ts"
+import type { DefinitionSchema } from "./definitions.ts"
 
 /** Which rows a paged read returns: `limit` rows, after skipping `offset`. */
 export interface PageInput {
@@ -207,7 +207,7 @@ const withPageProperties =
 
 /** The wrapped schema's validation, as issues even when it only throws. */
 const validateOwn = async (
-  schema: ActionSchema<unknown, unknown>,
+  schema: DefinitionSchema<unknown, unknown>,
   standard: StandardParts,
   input: unknown
 ): Promise<Validation<unknown>> => {
@@ -232,9 +232,9 @@ const validateOwn = async (
  * list still describes it to a model.
  */
 export function withPageSchema<TInput, TOutput>(
-  schema: ActionSchema<TInput, TOutput>,
+  schema: DefinitionSchema<TInput, TOutput>,
   limits: PageLimits
-): ActionSchema<TInput & Partial<PageInput>, TOutput & PageInput> {
+): DefinitionSchema<TInput & Partial<PageInput>, TOutput & PageInput> {
   const standard = schema["~standard"] as StandardParts
   const { jsonSchema } = standard
   const parse = (input: unknown) => {
@@ -269,5 +269,8 @@ export function withPageSchema<TInput, TOutput>(
       validate,
     },
     parse,
-  } as unknown as ActionSchema<TInput & Partial<PageInput>, TOutput & PageInput>
+  } as unknown as DefinitionSchema<
+    TInput & Partial<PageInput>,
+    TOutput & PageInput
+  >
 }
