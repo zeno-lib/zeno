@@ -16,12 +16,12 @@ import type {
   DefineAction,
   DefineFormAction,
   DefineQuery,
-} from "./define-action.ts"
+} from "./definitions.ts"
 import {
   createDefineAction,
   createDefineFormAction,
   createDefineQuery,
-} from "./define-action.ts"
+} from "./definitions.ts"
 
 export {
   type ActionError,
@@ -55,8 +55,8 @@ export type {
   PagedQueryOptions,
   QueryDefinition,
   QueryOptions,
-} from "./define-action.ts"
-export { ActionNotAllowedError } from "./define-action.ts"
+} from "./definitions.ts"
+export { ActionNotAllowedError } from "./definitions.ts"
 export type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
 
 /** The only part of a Supabase client the request context reads. */

@@ -1,7 +1,7 @@
 // What a paged read takes and returns, shared by `findPage` (`./query`) and
 // the `paged` option of `defineQuery` (`./next`). Plain TypeScript: no Zod at
 // runtime, since Zod is only an optional peer.
-import type { ActionSchema } from "./define-action.ts"
+import type { ActionSchema } from "./definitions.ts"
 
 /** Which rows a paged read returns: `limit` rows, after skipping `offset`. */
 export interface PageInput {

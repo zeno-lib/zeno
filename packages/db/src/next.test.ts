@@ -9,12 +9,12 @@ import { sql } from "drizzle-orm"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { FieldValidationError } from "./action-result.ts"
-import type { ActionContext } from "./define-action.ts"
+import type { ActionContext } from "./definitions.ts"
 import {
   createDefineAction as bindAction,
   createDefineFormAction as bindFormAction,
   createDefineQuery as bindQuery,
-} from "./define-action.ts"
+} from "./definitions.ts"
 import type { BearerOptions, ClaimsSource, SessionSource } from "./next.ts"
 import {
   ActionNotAllowedError,
