@@ -96,8 +96,11 @@ type McpRouteMutations<TContext> =
            * in an MCP Apps card. Needs a context with `claims.sub`.
            */
           mutations: readonly AgentMutation<TContext>[]
-          /** The settings of the approval step, which `mutations` needs. */
-          approval: McpApproval<TContext>
+          /**
+           * The settings of the approval step, which `mutations` needs.
+           * `undefined` serves queries only: it never turns approval off.
+           */
+          approval: McpApproval<TContext> | undefined
         }
       : never)
 
@@ -131,6 +134,8 @@ const isUnauthenticated = (error: unknown) =>
  * change), then runs `definition.invoke`. The host hides `apply_change` from
  * the model, but a plain MCP client lists it: every check is the server's,
  * and the mutations go only to a caller `approval.enabled` returns `true` for.
+ * With `approval: undefined`, the route serves queries only, and still checks
+ * the mutations when it is built.
  *
  * Throws when the route is built, on an entry that isn't an object-form
  * export, two tools that share a name, a mutation in `queries`, or a schema
@@ -157,14 +162,9 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
     version,
   } = options
   checkAgentTools(queries, { readOnly: true })
-  // `McpRouteOptions` gives `approval` whenever it gives `mutations`.
   const preparedMutations =
     options.mutations &&
-    prepareMutations(
-      queries,
-      options.mutations,
-      options.approval as McpApproval<TContext>
-    )
+    prepareMutations(queries, options.mutations, options.approval)
   // Once per route: `schemaParts` checks the schema and keeps its JSON Schema.
   const queryTools = queries.map(({ definition }) => ({
     definition,

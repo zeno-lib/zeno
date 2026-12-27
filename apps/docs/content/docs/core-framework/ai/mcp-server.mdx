@@ -225,7 +225,9 @@ export const { GET, POST, DELETE } = createMcpRoute({
 
 `mutations` and `approval` come together, and need a context with the user's `claims.sub`, as
 `getBearerContext` returns: every proposal is sealed for it. Neither type-checks without the other,
-or with a context that lacks `claims.sub`.
+or with a context that lacks `claims.sub`. For a deployment without a secret, `approval: undefined`
+serves queries only, so you can write
+`approval: secret ? { secret, markUsed, enabled } : undefined`.
 
 ### What the card shows
 

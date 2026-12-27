@@ -226,12 +226,16 @@ export type PreparedMutations<TContext> = {
  * that can't describe itself as JSON Schema, a tool named `apply_change`, a
  * secret shorter than 32 characters, a `ttlSeconds` that isn't a positive
  * number, and an `enabled` that isn't a function.
+ *
+ * Without `approval`, it checks the mutations and returns `undefined`: the
+ * route serves queries only. A bad mutation then fails wherever the route is
+ * built, not only where the secret is set.
  */
 export function prepareMutations<TContext>(
   queries: readonly AgentQuery<TContext>[],
   mutations: readonly AgentMutation<TContext>[],
-  approval: McpApproval<TContext>
-): PreparedMutations<TContext> {
+  approval: McpApproval<TContext> | undefined
+): PreparedMutations<TContext> | undefined {
   for (const { definition } of mutations) {
     if (definition?.readOnly) {
       throw new TypeError(
@@ -245,6 +249,9 @@ export function prepareMutations<TContext>(
     throw new TypeError(
       `"${APPLY_TOOL}" is the name of the tool that applies a mutation`
     )
+  }
+  if (!approval) {
+    return
   }
   const secrets =
     typeof approval.secret === "string"

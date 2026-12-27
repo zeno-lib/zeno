@@ -59,6 +59,18 @@ test("createMcpRoute takes mutations only with approval and a context that names
     resourceMetadataUrl: "https://app.example.com/.well-known/x",
     version: "1.0.0",
   })
+  const secret = process.env.MCP_PROPOSAL_SECRET
+  createMcpRoute({
+    approval: secret
+      ? { enabled: ({ via }) => via === "Claude", markUsed: () => true, secret }
+      : undefined,
+    getContext: getBearerContext,
+    mutations: [renamePostMutation],
+    name: "example",
+    queries: [getPostQuery],
+    resourceMetadataUrl: "https://app.example.com/.well-known/x",
+    version: "1.0.0",
+  })
   // @ts-expect-error: mutations without approval: a mutation runs only once the user approves it
   createMcpRoute({
     getContext: getBearerContext,

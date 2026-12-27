@@ -360,6 +360,20 @@ describe("createMcpRoute mutations", () => {
       version: "1.0.0",
     })
 
+  // What an app builds where its secret isn't set.
+  const routeWithoutApproval = (
+    mutations: readonly AgentMutation<Context>[] = [retitlePostMutation]
+  ) =>
+    createMcpRoute({
+      approval: undefined,
+      getContext: getBearerContext,
+      mutations,
+      name: "example",
+      queries: [getPostQuery],
+      resourceMetadataUrl: METADATA_URL,
+      version: "1.0.0",
+    })
+
   type Result = Awaited<ReturnType<Client["callTool"]>>
 
   const proposalOf = (result: Result) =>
@@ -617,12 +631,14 @@ describe("createMcpRoute mutations", () => {
 
   it.each([
     ["without mutations", route],
+    ["when approval is undefined", routeWithoutApproval()],
     ["when enabled returns false", mutationRoute({ enabled: () => false })],
   ])("serves queries alone %s", async (_, target) => {
     const connected = await connect({ pin: "2026-07-28" }, target)
 
     const { tools } = await connected.listTools()
 
+    expect(tools.map(({ name }) => name)).toContain("get_post")
     expect(tools.map(({ name }) => name)).not.toContain("apply_change")
     expect(tools.map(({ name }) => name)).not.toContain("retitle_post")
     expect(connected.getServerCapabilities()?.resources).toBeUndefined()
@@ -643,6 +659,11 @@ describe("createMcpRoute mutations", () => {
       "an approval with no enabled, as 0.4.0 allowed",
       () => mutationRoute({ enabled: undefined }),
       "approval.enabled must be a function",
+    ],
+    [
+      "two mutations with one name, even when approval is undefined",
+      () => routeWithoutApproval([retitlePostMutation, retitlePostMutation]),
+      'Two agent tools are named "retitle_post"',
     ],
   ])("refuses %s", (_, build, message) => {
     expect(build).toThrow(message)
