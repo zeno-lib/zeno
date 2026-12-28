@@ -32,7 +32,7 @@ tbody th { font-weight: 500; }
 td { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.9em; }
 td.old { color: var(--zeno-muted); }
 #note { margin: 0; color: var(--zeno-muted); }
-#actions { display: flex; gap: 8px; }
+#buttons { display: flex; gap: 8px; }
 button { font: inherit; padding: 6px 14px; border-radius: var(--zeno-radius); border: 1px solid var(--zeno-border); background: var(--zeno-subtle); color: var(--zeno-text); cursor: pointer; }
 button.primary { background: var(--zeno-accent); border-color: var(--zeno-accent); color: var(--zeno-on-accent); }
 button:disabled { opacity: 0.6; cursor: default; }
@@ -63,7 +63,7 @@ export const cardHtml = `<!doctype html>
 <tbody id="rows"></tbody>
 </table>
 <p id="note" hidden></p>
-<div id="actions" hidden>
+<div id="buttons" hidden>
 <button id="confirm" class="primary" type="button">Confirm</button>
 <button id="cancel" type="button">Cancel</button>
 </div>

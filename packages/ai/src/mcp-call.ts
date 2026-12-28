@@ -7,7 +7,7 @@ export type McpToolOutcome =
       readonly ok: true
       /**
        * What `definition.invoke` returned, before it became JSON text. For a
-       * write's propose tool, `{ change, proposalId }`: what it showed the
+       * mutation's propose tool, `{ change, proposalId }`: what it showed the
        * user, and the proposal's id.
        */
       readonly result: unknown
@@ -34,8 +34,8 @@ export type McpToolCall = McpToolOutcome & {
    * The input as the tool's schema parsed it, defaults filled in (a paged
    * read's `limit` and `offset`). When the schema refused it, the arguments
    * the client sent. For `apply_change`, once its proposal verifies,
-   * `{ proposalId, tool, input }`: the write it applies, and the input the
-   * model sent that write, unparsed.
+   * `{ proposalId, tool, input }`: the mutation it applies, and the input the
+   * model sent that mutation, unparsed.
    */
   readonly input: unknown
   /** From the input's validation to the tool's answer, in milliseconds. */

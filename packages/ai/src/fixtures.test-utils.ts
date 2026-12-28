@@ -4,7 +4,7 @@ import { z } from "zod"
 
 // Real definitions from `@zeno-lib/db`. Nothing here touches `db`, and
 // postgres-js connects on the first query only, so the URL is never dialled.
-const { defineAction, defineFormAction, defineQuery, getBearerContext } =
+const { defineMutation, defineFormMutation, defineQuery, getBearerContext } =
   createRequestDb({
     bearer: {
       client: (clientId) => (clientId === "claude" ? "Claude" : null),
@@ -53,7 +53,7 @@ export const received: unknown[] = []
 // The output (a number) is not valid input (a string): a second parse fails.
 const idSchema = z.object({ id: z.string().transform(Number) })
 
-export const getPost = defineQuery({
+export const getPostQuery = defineQuery({
   description: "Read one post.",
   name: "get_post",
   run: (_db, input) => {
@@ -63,7 +63,7 @@ export const getPost = defineQuery({
   schema: idSchema,
 })
 
-export const listPosts = defineQuery({
+export const listPostsQuery = defineQuery({
   description: "List posts.",
   name: "list_posts",
   paged: true,
@@ -76,7 +76,7 @@ export const listPosts = defineQuery({
     .strict(),
 })
 
-export const getHiddenPost = defineQuery({
+export const getHiddenPostQuery = defineQuery({
   description: "Read a post the user can't see.",
   name: "get_hidden_post",
   run: () => {
@@ -87,7 +87,7 @@ export const getHiddenPost = defineQuery({
 
 // A schema whose check throws instead of reporting an issue: a refinement
 // that looks something up and fails, say.
-export const getCheckedPost = defineQuery({
+export const getCheckedPostQuery = defineQuery({
   description: "Read a post after a check that fails.",
   name: "get_checked_post",
   run: () => {
@@ -99,7 +99,7 @@ export const getCheckedPost = defineQuery({
   }),
 })
 
-export const renamePost = defineAction({
+export const renamePostMutation = defineMutation({
   describeChange: (_db, input) => ({
     changes: [{ field: "title", from: "Draft", to: input.title }],
     entity: `Post ${input.id}`,
@@ -113,10 +113,10 @@ export const renamePost = defineAction({
   schema: z.object({ id: z.string().transform(Number), title: z.string() }),
 })
 
-/** Each post's title, which `retitlePost` reads and writes. */
+/** Each post's title, which `retitlePostMutation` reads and writes. */
 export const titles = new Map<number, string>()
 
-export const retitlePost = defineAction({
+export const retitlePostMutation = defineMutation({
   describeChange: (_db, input) => ({
     changes: [
       { field: "title", from: titles.get(input.id) ?? null, to: input.title },
@@ -136,10 +136,10 @@ export const retitlePost = defineAction({
 let stamps = 0
 
 /**
- * Like `retitlePost`, but its `describeChange` computes a value on each read,
- * as a timestamp would be, and names the record with it.
+ * Like `retitlePostMutation`, but its `describeChange` computes a value on each
+ * read, as a timestamp would be, and names the record with it.
  */
-export const stampPost = defineAction({
+export const stampPostMutation = defineMutation({
   describeChange: (_db, input) => {
     stamps += 1
     return {
@@ -159,7 +159,7 @@ export const stampPost = defineAction({
   schema: z.object({ id: z.string().transform(Number), title: z.string() }),
 })
 
-export const hiddenPost = defineAction({
+export const renameHiddenPostMutation = defineMutation({
   describeChange: () => {
     throw new Error("No post 9 for this user")
   },
@@ -172,7 +172,7 @@ export const hiddenPost = defineAction({
   schema: z.object({}),
 })
 
-export const undescribedWrite = defineFormAction({
+export const undescribedMutation = defineFormMutation({
   description: "Save a post.",
   name: "save_post",
   run: () => null,

@@ -1219,10 +1219,11 @@ of clearing on the next keystroke, call `formApi.setFieldMeta` directly.
 
 A Next.js server action should *return* its validation failure rather than
 throw it, because in production Next.js replaces a thrown error's message
-before it reaches the browser. `defineFormAction` from `@zeno-lib/db/next`
-returns an `ActionResult` (`{ ok: true, data }` or `{ ok: false, error: { fieldErrors,
-formErrors } }`), and `submitAction` routes it back into the form. Pass
-`onSubmit`'s own argument straight through:
+before it reaches the browser. `defineFormMutation` from `@zeno-lib/db/next`
+returns a `FormMutationResult` (`{ ok: true, data }` or
+`{ ok: false, error: { fieldErrors, formErrors } }`), and `submitAction`
+routes it back into the form. Pass `onSubmit`'s own argument straight
+through:
 
 ```tsx lineNumbers
 "use client"
@@ -1230,7 +1231,7 @@ formErrors } }`), and `submitAction` routes it back into the form. Pass
 import { Form, FormProvider, submitAction, useForm } from "@zeno-lib/forms/create-form"
 import { FieldGroup } from "@zeno-lib/ui/field"
 import { z } from "zod"
-import { updateTeamAction } from "./actions" // a defineFormAction export
+import { updateTeamMutation } from "./actions" // a defineFormMutation, as a server action
 
 const schema = z.object({
   members: z.array(z.object({ email: z.email(), share: z.string() })),
@@ -1240,7 +1241,7 @@ const schema = z.object({
 export function EditTeam({ team }: { team: z.input<typeof schema> }) {
   const form = useForm({
     defaultValues: team,
-    onSubmit: (submit) => submitAction(submit, updateTeamAction, { reset: true }),
+    onSubmit: (submit) => submitAction(submit, updateTeamMutation, { reset: true }),
     schema,
   })
   // …fields named "name", "members[0].email", "members[0].share", …
@@ -1263,7 +1264,7 @@ What `submitAction(submit, action, options?)` does:
   *input* values, so `submitAction` parses them with the form's own `schema`
   and hands the *output* to the action: trimmed strings, coerced numbers. A
   form with no `schema` (`useForm` without one, or `useAppForm`) sends its
-  values as they are. A `defineFormAction` built on the same schema parses
+  values as they are. A `defineFormMutation` built on the same schema parses
   that output again on the server, so keep the schema's transforms idempotent
   (`.trim()` is, `.transform((n) => n * 100)` is not). A key the schema doesn't
   declare (a record's `id`) is stripped by `z.object` before the action sees it.
@@ -1288,7 +1289,7 @@ What `submitAction(submit, action, options?)` does:
 ```tsx lineNumbers
 "use client"
 
-import type { ActionResult } from "@zeno-lib/forms/create-form"
+import type { FormMutationResult } from "@zeno-lib/forms/create-form"
 import { Form, FormProvider, submitAction, useForm } from "@zeno-lib/forms/create-form"
 import { FieldGroup } from "@zeno-lib/ui/field"
 import { z } from "zod"
@@ -1299,8 +1300,8 @@ const schema = z.object({
 })
 type Team = z.infer<typeof schema>
 
-// Stand-in for a defineFormAction server action.
-async function inviteTeam(input: Team): Promise<ActionResult<Team>> {
+// Stand-in for a defineFormMutation server action.
+async function inviteTeamMutation(input: Team): Promise<FormMutationResult<Team>> {
   const fieldErrors: Record<string, string[]> = {}
   for (const [index, member] of input.members.entries()) {
     if (member.email === "taken@example.com") {
@@ -1320,7 +1321,7 @@ export function InviteTeam() {
       members: [{ email: "ada@example.com" }, { email: "taken@example.com" }],
       team: "Analytical engines",
     },
-    onSubmit: (submit) => submitAction(submit, inviteTeam),
+    onSubmit: (submit) => submitAction(submit, inviteTeamMutation),
     schema,
   })
   const { EmailField, FormError, InputField, SubmitButton } = form
@@ -1343,10 +1344,11 @@ export function InviteTeam() {
 
 </Preview>
 
-The result type is structural. `@zeno-lib/forms` declares `ActionResult` itself
-and does not depend on `@zeno-lib/db`, so any action resolving to that shape
-works, hand-written ones included. `applyActionError(formApi, error)` writes the
-errors the same way without calling an action, for a result you already have.
+The result type is structural. `@zeno-lib/forms` declares `FormMutationResult`
+itself and does not depend on `@zeno-lib/db`, so any action resolving to that
+shape works, hand-written ones included. `applyFormMutationError(formApi, error)`
+writes the errors the same way without calling an action, for a result you
+already have.
 
 `reset` rebases the form, but TanStack Form re-applies `defaultValues` on the
 next render while the form is untouched. It sticks when `defaultValues`

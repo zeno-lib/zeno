@@ -31,7 +31,7 @@ const eyebrow = element("eyebrow")
 const table = element<HTMLTableElement>("changes")
 const rows = element<HTMLTableSectionElement>("rows")
 const note = element("note")
-const actions = element("actions")
+const buttons = element("buttons")
 const confirm = element<HTMLButtonElement>("confirm")
 const cancel = element<HTMLButtonElement>("cancel")
 const status = element("status")
@@ -82,7 +82,7 @@ const setPending = (pending: boolean) => {
 // Ends the card: no button left to press.
 const close = () => {
   proposal = undefined
-  actions.hidden = true
+  buttons.hidden = true
 }
 
 const tellModel = async (text: string) => {
@@ -125,7 +125,7 @@ const showProposal = (result: ToolResult) => {
   }
   proposal = sealed
   showChange(content.change)
-  actions.hidden = false
+  buttons.hidden = false
   setPending(false)
   say("Nothing is saved until you confirm.")
 }

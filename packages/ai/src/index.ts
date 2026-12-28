@@ -1,8 +1,9 @@
 export {
   type AgentDefinition,
+  type AgentMutation,
+  type AgentMutationDefinition,
   type AgentQuery,
   type AgentQueryDefinition,
   type AgentTool,
-  type AgentWriteDefinition,
   formatChange,
 } from "./agent-tools.ts"

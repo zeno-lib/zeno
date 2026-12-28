@@ -1,7 +1,7 @@
 import { expectTypeOf, test } from "vitest"
 import { z } from "zod"
 import { useForm } from "../create-form"
-import type { ActionResult } from "./action-result"
+import type { FormMutationResult } from "./form-mutation-result"
 import { submitAction } from "./submit-action"
 
 const schema = z.object({
@@ -10,28 +10,28 @@ const schema = z.object({
 })
 type Values = z.input<typeof schema>
 
-// What `defineFormAction` in `@zeno-lib/db/next` produces, restated here so
+// What `defineFormMutation` in `@zeno-lib/db/next` produces, restated here so
 // the structural contract is pinned without depending on that package.
-type ServerActionError = {
+type DbFormMutationError = {
   readonly fieldErrors: Record<string, string[]>
   readonly formErrors: string[]
 }
-type ServerActionResult<T> =
+type DbFormMutationResult<T> =
   | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly error: ServerActionError }
+  | { readonly ok: false; readonly error: DbFormMutationError }
 
 declare function saveShare(input: {
   name: string
   percentage: number
-}): Promise<ServerActionResult<{ id: number }>>
-declare function saveRaw(input: Values): Promise<ServerActionResult<Values>>
+}): Promise<DbFormMutationResult<{ id: number }>>
+declare function saveRaw(input: Values): Promise<DbFormMutationResult<Values>>
 
 test("infers the data type from the action, with no explicit generics", () => {
   useForm({
     defaultValues: { name: "", percentage: "" },
     onSubmit: async (submit) => {
       const result = await submitAction(submit, saveShare, { schema })
-      expectTypeOf(result).toEqualTypeOf<ActionResult<{ id: number }>>()
+      expectTypeOf(result).toEqualTypeOf<FormMutationResult<{ id: number }>>()
       if (result.ok) {
         expectTypeOf(result.data).toEqualTypeOf<{ id: number }>()
       }

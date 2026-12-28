@@ -1,23 +1,23 @@
 // The result shape a server action returns to a form. Declared here rather
 // than imported so `@zeno-lib/forms` has no dependency on a server package:
-// `defineFormAction` in `@zeno-lib/db/next` returns the same shape, and any
+// `defineFormMutation` in `@zeno-lib/db/next` returns the same shape, and any
 // action that resolves to it (hand-written or from another library) works
 // with `submitAction`. The types are read-only so a producer's mutable arrays
 // are assignable.
 
-type ActionError = {
+type FormMutationError = {
   // Keyed by TanStack Form field name: `address.city`, `owners[0].percentage`.
   readonly fieldErrors: Readonly<Record<string, readonly string[]>>
   // Messages with no field (a whole-object refinement, a closed record).
   readonly formErrors: readonly string[]
 }
 
-type ActionResult<TData> =
+type FormMutationResult<TData> =
   | { readonly ok: true; readonly data: TData }
-  | { readonly ok: false; readonly error: ActionError }
+  | { readonly ok: false; readonly error: FormMutationError }
 
 // A Standard Schema issue, reduced to what the path mapping reads.
-type ActionIssue = {
+type SchemaIssue = {
   readonly message: string
   readonly path?:
     | ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>
@@ -26,7 +26,7 @@ type ActionIssue = {
 
 // `["owners", 0, "percentage"]` → `owners[0].percentage`, the name the field
 // was registered under. An empty path yields `""`.
-function toFieldName(path: ActionIssue["path"]): string {
+function toFieldName(path: SchemaIssue["path"]): string {
   let name = ""
   for (const segment of path ?? []) {
     const key = typeof segment === "object" ? segment.key : segment
@@ -41,7 +41,9 @@ function toFieldName(path: ActionIssue["path"]): string {
 }
 
 // Group issues by field name; a path-less issue goes to `formErrors`.
-function toActionError(issues: readonly ActionIssue[]): ActionError {
+function toFormMutationError(
+  issues: readonly SchemaIssue[]
+): FormMutationError {
   const fieldErrors: Record<string, string[]> = {}
   const formErrors: string[] = []
   for (const issue of issues) {
@@ -57,5 +59,5 @@ function toActionError(issues: readonly ActionIssue[]): ActionError {
   return { fieldErrors, formErrors }
 }
 
-export type { ActionError, ActionIssue, ActionResult }
-export { toActionError, toFieldName }
+export type { FormMutationError, FormMutationResult, SchemaIssue }
+export { toFieldName, toFormMutationError }

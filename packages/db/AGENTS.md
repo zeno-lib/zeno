@@ -15,8 +15,9 @@ This node holds what the code and the guide don't make obvious.
   reject TypeScript under `node_modules`, and nothing fixes that from outside.
 - **Export only Zeno-owned helpers and curated `pg-core` aliases.** Consumers import `drizzle-orm`
   and `postgres` and run `drizzle-kit` from their own peer installs.
-- **`ActionResult` is duplicated in `@zeno-lib/forms/lib/action-result`**, because neither package
-  depends on the other. Change both together and keep it plain JSON (no class instances, no `Map`).
+- **`FormMutationResult` is duplicated in `@zeno-lib/forms/lib/form-mutation-result`**, because
+  neither package depends on the other. Change both together and keep it plain JSON (no class
+  instances, no `Map`).
 - **The function naming convention is shared** between `functionPolicies` and
   `selectFunctionPermissions` through `src/function-names.ts`.
 - **`pnpm test` needs the local Supabase stack** (`pnpm dev`), because
@@ -34,7 +35,7 @@ This node holds what the code and the guide don't make obvious.
   `createAuthClient` verifies through `auth.getClaims()` before every transaction.
 - **Every export of a `"use server"` file is a public endpoint.** Never put `"use server"` in the
   module that calls `createRequestDb`, never export `getRequestDb` / `getRequestContext` from one,
-  and never accept a `db` or a user id as an action argument (take the author from
+  and never accept a `db` or a user id in a mutation's input (take the author from
   `context.claims.sub`).
 - **`getRequestContext` never falls back to `anon`.** Without a verified `sub` it throws
   `UnauthenticatedError`.
@@ -111,10 +112,10 @@ This node holds what the code and the guide don't make obvious.
 - **Never `close()` a `/next` handle.** It shares the reference-counted `rls` pool, so closing it per
   request forces a cold reconnect for everyone.
 - **`getRequestContext` memoises only inside a server render**, not across server actions.
-- **`defineAction` parses before it authenticates**, so a signed-out caller with a bad payload gets
-  the schema error, not `UnauthenticatedError`.
-- **Next redacts a thrown server-action error in production.** That's why `defineFormAction` returns
-  its failures, and why `FieldValidationError` is only special inside it.
+- **`defineMutation` parses before it authenticates**, so a signed-out caller with a bad payload
+  gets the schema error, not `UnauthenticatedError`.
+- **Next redacts a thrown server-action error in production.** That's why `defineFormMutation`
+  returns its failures, and why `FieldValidationError` is only special inside it.
 - **Any `postgres-js` client on the transaction pooler (port 6543) needs `prepare: false`.**
 - **`paged` wraps the schema without Zod** (`src/pages.ts`), because Zod is an optional peer. Never
   call `.extend()` there; the wrapper adds `limit` and `offset` to the Standard Schema and its JSON

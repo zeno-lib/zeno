@@ -1,10 +1,12 @@
 import type { ChangeDescription, ChangeValue } from "@zeno-lib/db/next"
 
-/** A described write waiting for the user, as the sealed proposal holds it. */
+/**
+ * A described mutation waiting for the user, as the sealed proposal holds it.
+ */
 export type Proposal = {
   /** Unique per proposal: what `markUsed` records. */
   readonly id: string
-  /** The write definition's name. */
+  /** The mutation definition's name. */
   readonly tool: string
   /**
    * The input the model sent, raw: `describe` and `invoke` parse it themselves,
@@ -15,7 +17,9 @@ export type Proposal = {
   readonly user: string
   /** Each field's `from` as `describe` read it, in order. */
   readonly from: readonly (readonly [field: string, from: ChangeValue])[]
-  /** When it stops being confirmable, in milliseconds since the epoch. */
+  /**
+   * When the user can no longer approve it, in milliseconds since the epoch.
+   */
   readonly expiresAt: number
 }
 

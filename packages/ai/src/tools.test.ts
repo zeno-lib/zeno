@@ -4,14 +4,14 @@ import { MockLanguageModelV4 } from "ai/test"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
   context,
-  getPost,
-  hiddenPost,
+  getPostQuery,
   received,
-  renamePost,
-  retitlePost,
-  stampPost,
+  renameHiddenPostMutation,
+  renamePostMutation,
+  retitlePostMutation,
+  stampPostMutation,
   titles,
-  undescribedWrite,
+  undescribedMutation,
 } from "./fixtures.test-utils.ts"
 import type { AiSdkTools } from "./tools.ts"
 import { toAiSdkTools } from "./tools.ts"
@@ -51,7 +51,7 @@ const callTool = (toolName: string, input: unknown) =>
 
 const run = (toolName: string, input: unknown) => {
   const { toolApproval, tools } = toAiSdkTools(
-    [getPost, renamePost, hiddenPost],
+    [getPostQuery, renamePostMutation, renameHiddenPostMutation],
     context
   )
   return generateText({
@@ -66,7 +66,7 @@ const run = (toolName: string, input: unknown) => {
  * Asks for `toolName`, runs `between`, then approves the call and runs the
  * next step, as a chat does across two requests. Throws when the first step
  * asks for no approval. Returns what the model read
- * back about the write: the last prompt's last message.
+ * back about the mutation: the last prompt's last message.
  */
 const approveAndRun = async (
   { toolApproval, tools }: Partial<AiSdkTools> & Pick<AiSdkTools, "tools">,
@@ -111,7 +111,7 @@ beforeEach(() => {
 })
 
 describe("toAiSdkTools", () => {
-  it("runs a read without approval, parsing its input once", async () => {
+  it("runs a query without approval, parsing its input once", async () => {
     const result = await run("get_post", { id: "7" })
 
     expect(result.toolResults).toMatchObject([
@@ -120,7 +120,7 @@ describe("toAiSdkTools", () => {
     expect(received).toEqual([{ id: 7 }])
   })
 
-  it("holds a write for approval, with the change as the reason", async () => {
+  it("holds a mutation for approval, with the change as the reason", async () => {
     const result = await run("rename_post", { id: "7", title: "Launch" })
 
     expect(
@@ -129,21 +129,27 @@ describe("toAiSdkTools", () => {
     expect(received).toEqual([])
   })
 
-  it("runs an approved write once, from the raw input", async () => {
-    await approveAndRun(toAiSdkTools([renamePost], context), "rename_post")
+  it("runs an approved mutation once, from the raw input", async () => {
+    await approveAndRun(
+      toAiSdkTools([renamePostMutation], context),
+      "rename_post"
+    )
 
     expect(received).toEqual([{ id: 7, title: "Launch" }])
   })
 
-  it("runs an approved write whose describeChange computes a value on each read", async () => {
-    await approveAndRun(toAiSdkTools([stampPost], context), "stamp_post")
+  it("runs an approved mutation whose describeChange computes a value on each read", async () => {
+    await approveAndRun(
+      toAiSdkTools([stampPostMutation], context),
+      "stamp_post"
+    )
 
     expect(received).toEqual([{ id: 7, title: "Launch" }])
   })
 
-  it("refuses an approved write whose record changed since the approval", async () => {
+  it("refuses an approved mutation whose record changed since the approval", async () => {
     const told = await approveAndRun(
-      toAiSdkTools([retitlePost], context),
+      toAiSdkTools([retitlePostMutation], context),
       "retitle_post",
       () => titles.set(7, "Edited elsewhere")
     )
@@ -154,8 +160,8 @@ describe("toAiSdkTools", () => {
     expect(told).toContain('title: \\"Edited elsewhere\\" → \\"Launch\\"')
   })
 
-  it("saves no write when the route forgets toolApproval, and tells the model why", async () => {
-    const { tools } = toAiSdkTools([renamePost], context)
+  it("runs no mutation when the route forgets toolApproval, and tells the model why", async () => {
+    const { tools } = toAiSdkTools([renamePostMutation], context)
     const result = await generateText({
       model: callTool("rename_post", { id: "7", title: "Launch" }),
       prompt: "Go.",
@@ -173,7 +179,7 @@ describe("toAiSdkTools", () => {
     )
   })
 
-  it("denies a write whose change can't be read, without asking the user", async () => {
+  it("denies a mutation whose change can't be read, without asking the user", async () => {
     const result = await run("rename_hidden_post", {})
 
     expect(
@@ -197,14 +203,14 @@ describe("toAiSdkTools", () => {
     ])
   })
 
-  it("refuses a write without describeChange", () => {
-    expect(() => toAiSdkTools([undescribedWrite as never], context)).toThrow(
-      '"save_post" writes, so it needs a describeChange'
+  it("refuses a mutation without describeChange", () => {
+    expect(() => toAiSdkTools([undescribedMutation as never], context)).toThrow(
+      '"save_post" is a mutation, so it needs a describeChange'
     )
   })
 
   it("refuses two tools with one name", () => {
-    expect(() => toAiSdkTools([getPost, getPost], context)).toThrow(
+    expect(() => toAiSdkTools([getPostQuery, getPostQuery], context)).toThrow(
       'Two agent tools are named "get_post"'
     )
   })

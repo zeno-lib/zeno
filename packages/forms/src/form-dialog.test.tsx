@@ -22,7 +22,7 @@ import { z } from "zod"
 import { useForm } from "./create-form"
 import type { DiscardPromptText } from "./form-dialog"
 import { FormDialog, FormDialogProvider } from "./form-dialog"
-import type { ActionResult } from "./lib/action-result"
+import type { FormMutationResult } from "./lib/form-mutation-result"
 import { submitAction } from "./lib/submit-action"
 import type { FormDialogController } from "./lib/use-form-dialog"
 import { useFormDialog } from "./lib/use-form-dialog"
@@ -76,7 +76,7 @@ function Harness({
   submitLabel,
 }: {
   /** Submit through `submitAction` with this server action instead. */
-  action?: (values: Values) => Promise<ActionResult<unknown>>
+  action?: (values: Values) => Promise<FormMutationResult<unknown>>
   children?: ReactNode
   onSubmit?: (values: Values) => unknown
   closeOnSubmit?: boolean
@@ -404,10 +404,11 @@ describe("FormDialog", () => {
 
   test("a Save that fails while the leave prompt asks focuses the invalid field once it closes", async () => {
     const user = userEvent.setup()
-    let finishSave: (result: ActionResult<never>) => void = () => undefined
+    let finishSave: (result: FormMutationResult<never>) => void = () =>
+      undefined
     const action = vi.fn(
       () =>
-        new Promise<ActionResult<never>>((resolve) => {
+        new Promise<FormMutationResult<never>>((resolve) => {
           finishSave = resolve
         })
     )
@@ -455,7 +456,7 @@ describe("FormDialog", () => {
   test("a field error from the server focuses that field", async () => {
     const user = userEvent.setup()
     const action = vi.fn(() =>
-      Promise.resolve<ActionResult<never>>({
+      Promise.resolve<FormMutationResult<never>>({
         error: { fieldErrors: { email: ["Already taken"] }, formErrors: [] },
         ok: false,
       })
@@ -475,7 +476,7 @@ describe("FormDialog", () => {
     const user = userEvent.setup()
     const action = vi.fn(() => {
       dropFocus()
-      return Promise.resolve<ActionResult<never>>({
+      return Promise.resolve<FormMutationResult<never>>({
         error: { fieldErrors: {}, formErrors: ["Record is locked"] },
         ok: false,
       })

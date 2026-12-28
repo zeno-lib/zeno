@@ -157,8 +157,8 @@ import { createClient } from "@zeno-lib/supabase/next-server"
 import { relations } from "./relations"
 
 export const {
-  defineAction,
-  defineFormAction,
+  defineFormMutation,
+  defineMutation,
   defineQuery,
   getRequestContext,
   getRequestDb,
@@ -173,30 +173,62 @@ claims object installed, and `via` is `null` (see
 [Marking who acts for the user](#marking-who-acts-for-the-user)). It never falls back to `anon`. Without a verified
 `sub`, it throws `UnauthenticatedError`. `getRequestDb()` returns just the `db`.
 
-`defineAction(schema, handler)` turns each server action into one line. The
+`defineMutation(schema, handler)` turns each mutation into one line. The
 returned async function parses its argument with `schema.parse`, then calls
-`handler(db, input, context)`:
+`handler(db, input, context)`. Keep a feature's mutations in a `mutations.ts`,
+and each database helper in a file of its own:
 
-```typescript title="app/posts/actions.ts"
-"use server"
-
-import { defineAction } from "{project}-db/server-db"
+```typescript title="app/posts/mutations.ts"
+import { defineMutation } from "{project}-db/server-db"
 import { z } from "zod"
-import { deletePost, insertPost } from "./queries"
+import { deletePost } from "./delete-post"
+import { insertPost } from "./insert-post"
 
-export const deletePostAction = defineAction(z.number().int(), deletePost)
+export const deletePostMutation = defineMutation(z.number().int(), deletePost)
 
 // Stamp authorship from the verified claims, never from an argument.
-export const createPostAction = defineAction(
+export const createPostMutation = defineMutation(
   z.object({ title: z.string().min(1) }),
   (db, input, { claims }) => insertPost(db, { ...input, userId: claims.sub })
 )
 ```
 
-An action never resolves to `undefined`. When the handler does (a `findFirst`
-that matches no row, for example), the action resolves to `null`. TanStack
-Query rejects a query whose function resolves to `undefined`, so a query
-function can return a read action's result as it is, typed `T | null`.
+A mutation becomes a server action, which the browser can call, only once a
+`"use server"` file exports it. Export the ones your screens call from an
+`actions.ts`, under the same names:
+
+```typescript title="app/posts/actions.ts"
+"use server"
+
+import * as mutations from "./mutations"
+
+export const { createPostMutation, deletePostMutation } = mutations
+```
+
+Every export of a `"use server"` file is a public endpoint, so a mutation that
+only an agent calls stays out of `actions.ts`. Anything that hands a mutation
+to the browser imports it from `./actions`: a client component that calls it,
+and a Server Component that passes it to a form's `action` or to a client
+component's prop. React hands the browser a function only if it is a server
+action, and the `./mutations` export is one only while some other module
+happens to import `./actions`. Code that calls a mutation on the server or
+reads its `definition`, such as an MCP route or an agent's tool list, imports
+from `./mutations`. If an editor slips the `./mutations` import into a client
+component, the build fails instead of bundling your database client:
+`server-db` imports the Postgres driver, whose Node modules (`fs`, `net`, `tls`)
+Next.js can't bundle for the browser.
+
+Keep the exports one destructured `const`, because the other forms fail.
+Next.js fails the build on `export { createPostMutation } from "./mutations"`
+in a `"use server"` file, and Biome refuses a name imported only to be
+exported again (`noExportedImports`) and a property copied into a constant of
+its own (`useDestructuring`).
+
+A mutation never resolves to `undefined`. When the handler does (a `findFirst`
+that matches no row, for example), the mutation resolves to `null`, and so does
+a [query](#reads-through-a-query-route). TanStack Query rejects a query whose
+function resolves to `undefined`, so a query function can return a
+`defineQuery` result as it is, typed `T | null`.
 
 When being signed out is a valid answer (in a permission check, say), catch the
 named error instead. A [revoked session](#revoked-sessions) throws it at the
@@ -281,15 +313,15 @@ transactions down under heavy load. Postgres 18 sizes the fast path from
 ### Returning validation errors to a form
 
 In production, Next.js replaces a thrown server-action error's message with a
-generic one, so the `ZodError` that `defineAction` throws on bad input reaches
-the browser without its issues. For an action a form submits, use
-`defineFormAction`, which `createRequestDb` returns next to `defineAction`. It
-takes the same arguments and runs in the same order (validate, then resolve
-the session, then call the handler), but it resolves to an `ActionResult`
+generic one, so the `ZodError` that `defineMutation` throws on bad input reaches
+the browser without its issues. For a mutation a form submits, use
+`defineFormMutation`, which `createRequestDb` returns next to `defineMutation`.
+It takes the same arguments and runs in the same order (validate, then resolve
+the session, then call the handler), but it resolves to a `FormMutationResult`
 instead of throwing on invalid input:
 
 ```typescript
-type ActionResult<T> =
+type FormMutationResult<T> =
   | { ok: true; data: T }
   | {
       ok: false
@@ -305,16 +337,14 @@ joined with `.`, array indices in brackets. Schema issues come back this way,
 and so does a `FieldValidationError` thrown from the handler, for a check only
 the database can make:
 
-```typescript title="app/teams/actions.ts"
-"use server"
-
+```typescript title="app/teams/mutations.ts"
 import { isConstraintViolation } from "@zeno-lib/db/errors"
 import { FieldValidationError } from "@zeno-lib/db/next"
-import { defineFormAction } from "{project}-db/server-db"
+import { defineFormMutation } from "{project}-db/server-db"
 import { z } from "zod"
-import { insertTeam } from "./queries"
+import { insertTeam } from "./insert-team"
 
-export const createTeamAction = defineFormAction(
+export const createTeamMutation = defineFormMutation(
   z.object({ name: z.string().min(2), slug: z.string().min(3) }),
   async (db, input, { claims }) => {
     try {
@@ -331,24 +361,23 @@ export const createTeamAction = defineFormAction(
 
 Everything else still throws: `UnauthenticatedError`, a database error, a bug.
 A `FieldValidationError` thrown inside `db.transaction(...)` rolls the
-transaction back before `defineFormAction` converts it. On the client,
-`submitAction` from `@zeno-lib/forms` writes the result onto the form; see
+transaction back before `defineFormMutation` converts it. On the client,
+`submitAction` from `@zeno-lib/forms` calls the mutation's `actions.ts` export
+and writes the result onto the form; see
 [Server actions](/docs/feature-modules/components/forms/examples#server-actions).
 
-`defineAction` still throws. Use it for an action whose errors no form renders
-(a delete button, a toggle).
+`defineMutation` still throws. Use it for a mutation whose errors no form
+renders (a delete button, a toggle).
 
-### Allowing an action
+### Allowing a mutation
 
 RLS decides which rows a caller can write. When a table's policies let more
-people write than an action should, give the action an `allow` check:
+people write than a mutation should, give the mutation an `allow` check:
 
-```typescript title="app/posts/actions.ts"
-"use server"
-
+```typescript title="app/posts/mutations.ts"
 import { isAdmin } from "@/lib/permissions"
 
-export const renamePostAction = defineFormAction({
+export const renamePostMutation = defineFormMutation({
   name: "rename_post",
   description: "Rename a post.",
   schema: z.object({ id: z.number().int(), title: z.string().min(1) }),
@@ -358,17 +387,18 @@ export const renamePostAction = defineFormAction({
 ```
 
 The positional form takes it with its handler:
-`defineAction(schema, { allow, run })`. `defineQuery` takes no `allow`.
+`defineMutation(schema, { allow, run })`. `defineQuery` takes no `allow`.
 
 - `allow(db, input, context)` gets what `run` gets: the RLS-bound `db`, the
   parsed input and the context. It returns a `boolean`, or a promise of one.
 - It runs after the input parses and the context resolves, and before `run`. A
   call whose input fails the schema never reaches it. `definition.invoke` runs
   it the same way. `definition.describe` runs it before `describeChange`, even
-  for an action without one, and hands it the read-only context (the one
+  for a mutation without one, and hands it the read-only context (the one
   `describeChange` gets) instead of the RLS-bound write `db`.
-- On `false`, `defineAction` throws an `ActionNotAllowedError` (exported from
-  `@zeno-lib/db/next`), and `run` never runs. `defineFormAction` resolves to
+- On `false`, `defineMutation` throws a `MutationNotAllowedError` (exported
+  from `@zeno-lib/db/next`), and `run` never runs. `defineFormMutation`
+  resolves to
   `{ ok: false, error: { fieldErrors: {}, formErrors: ["This action is not allowed"] } }`
   instead.
 
@@ -380,20 +410,18 @@ each read through an action waits for every read in turn, and each one pays
 the round trip to the server and on to the database. Serve reads from a route
 instead, where each call is its own request and they run in parallel.
 
-`defineQuery`, which `createRequestDb` returns next to `defineAction`, takes
+`defineQuery`, which `createRequestDb` returns next to `defineMutation`, takes
 the same arguments and behaves the same way: parse, verify the session, call
 the handler, resolve `undefined` to `null`. The difference is where it lives:
 export it from a module **without** `"use server"`, and gather those exports
 into the map a query route serves:
 
 ```typescript title="app/posts/queries.ts"
-import "server-only"
-
 import { defineQuery } from "{project}-db/server-db"
 import { z } from "zod"
-import { selectPosts } from "./db-queries"
+import { selectPosts } from "./select-posts"
 
-export const selectPostsQuery = defineQuery(
+export const listAuthorPostsQuery = defineQuery(
   z.object({ authorId: z.string() }),
   selectPosts
 )
@@ -410,29 +438,28 @@ The browser side, `createQueryCaller`, and the server prefetch are on the
 [Queries](/docs/core-framework/data-management/queries#reads-through-a-query-route)
 page. Every entry in the map is a public endpoint, exactly like a server action:
 `defineQuery` checks the session and RLS authorizes the rows, and the schema
-bounds what a caller can ask for. `import "server-only"` makes a client import
-of the module fail the build instead of bundling your database client.
+bounds what a caller can ask for. As in a `mutations.ts`, the `server-db` import
+makes a client import of the module fail the build instead of bundling your
+database client.
 
-### Reads and actions an agent can call
+### Queries and mutations an agent can call
 
-`defineQuery`, `defineAction` and `defineFormAction` also take one object, which
-adds the `name` and `description` a tool list shows a model. The export is the
-same function, with the definition on its `definition` key, so one definition
-serves the UI and an agent:
+`defineQuery`, `defineMutation` and `defineFormMutation` also take one object,
+which adds the `name` and `description` a tool list shows a model. The export
+is the same function, with the definition on its `definition` key, so one
+definition serves the UI and an agent:
 
 ```typescript title="app/posts/queries.ts"
-export const selectPostsQuery = defineQuery({
-  name: "list_posts",
-  description: "List the caller's posts, newest first. At most 20.",
+export const listAuthorPostsQuery = defineQuery({
+  name: "list_author_posts",
+  description: "List an author's posts, newest first. At most 20.",
   schema: z.object({ authorId: z.string() }),
   run: selectPosts,
 })
 ```
 
-```typescript title="app/posts/actions.ts"
-"use server"
-
-export const renamePostAction = defineAction({
+```typescript title="app/posts/mutations.ts"
+export const renamePostMutation = defineMutation({
   name: "rename_post",
   description: "Rename one of the caller's posts.",
   schema: z.object({ id: z.number().int(), title: z.string().min(1) }),
@@ -449,25 +476,26 @@ export const renamePostAction = defineAction({
 
 - The name is a tool name: 1 to 64 letters, digits, `_` or `-`. Any other name
   throws when the module loads.
-- `definition.readOnly` is `true` for a query and `false` for both write
-  builders. A write always needs the user's approval, so there is no switch to
-  turn it off. A query's object form runs in a read-only transaction, export
+- `definition.readOnly` is `true` for a query and `false` for both mutation
+  builders. A mutation always needs the user's approval, so there is no switch
+  to turn it off. A query's object form runs in a read-only transaction, export
   and `invoke` alike, so a `run` that writes fails with Postgres's error instead
-  of slipping past the approval a host skips for it.
-- `describeChange(db, input, context)` is optional on writes, but an
-  [agent tool list](/docs/core-framework/ai/agent-tools) requires it: a write
-  given one has it in its definition's type. It reads, under
-  the caller's RLS, what the write would change, so an approval step can show
+  of slipping past the host's own permission prompt, which `readOnly` lets a
+  host skip.
+- `describeChange(db, input, context)` is optional on mutations, but an
+  [agent tool list](/docs/core-framework/ai/agent-tools) requires it: a
+  mutation given one has it in its definition's type. It reads, under the
+  caller's RLS, what the mutation would change, so an approval step can show
   the record and each field old → new instead of a tool name. Call it through
   `definition.describe(input, context)`, which parses the input as `invoke`
   would, hands `describeChange` a read-only `db`, and resolves to `null` for a
-  write without one. A form action's `describe` throws a `FieldValidationError`
-  for input its schema refuses. Wrap several reads in `db.transaction` for one
-  snapshot.
+  mutation without one. A form mutation's `describe` throws a
+  `FieldValidationError` for input its schema refuses. Wrap several reads in
+  `db.transaction` for one snapshot.
 - `definition.invoke(input, context)` runs the definition for a context you pass
-  in: parse, then `run`, then `undefined` → `null` (an `ActionResult` for a form
-  action). Use it where the request has no cookie session, such as a bearer
-  token below. The export itself still resolves the cookie session.
+  in: parse, then `run`, then `undefined` → `null` (a `FormMutationResult` for a
+  form mutation). Use it where the request has no cookie session, such as a
+  bearer token below. The export itself still resolves the cookie session.
 - `paged: true` (or `paged: { defaultLimit, maxLimit, maxOffset }`, 20, 50 and
   10,000 by default) makes a query a paged read. It adds `limit` and `offset`
   to `schema`, which must be an object schema without them, checks and
@@ -480,8 +508,12 @@ export const renamePostAction = defineAction({
   `definition.paged` holds the bounds.
 - The positional forms keep working, and carry no definition.
 
-The definition sits on its own key because a function's `name` is read-only. It
-survives `"use server"` for the server code that imports the export.
+The definition sits on its own key because a function's `name` is read-only.
+Code that calls an export on the server or reads its definition, such as an
+agent's tool list or an MCP route, imports it from `queries.ts` or
+`mutations.ts`, which hold every definition. Only code that hands a mutation to
+the browser imports it from `actions.ts`, which holds just the mutations the
+browser calls.
 
 [AI & agents](/docs/core-framework/ai) turns a list of these into AI SDK tools
 and an MCP endpoint.
@@ -749,7 +781,7 @@ list the parent's rows: it removes the stored rows that left the list, updates
 the ones still in it and inserts the new ones. It resolves to the saved rows in
 input order, so the form can take up the new ids.
 
-```typescript title="app/orders/queries.ts"
+```typescript title="app/orders/update-order.ts"
 import { one, syncRows } from "@zeno-lib/db/query"
 
 export const updateOrder = (db: Db, { id, lines, ...values }: OrderInput) =>
