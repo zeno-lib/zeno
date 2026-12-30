@@ -29,6 +29,8 @@ export type {
   ChangeDescription,
   ChangeValue,
   Defined,
+  DefinedFieldsQuery,
+  DefinedPagedFieldsQuery,
   DefinedPagedQuery,
   DefinedQuery,
   DefineFormMutation,
@@ -41,6 +43,8 @@ export type {
   DefinitionValue,
   DescribeChange,
   Described,
+  FieldsQueryDefinition,
+  FieldsRunInput,
   FormMutationDefinition,
   FormMutationOptions,
   FormMutationSchema,
@@ -49,12 +53,36 @@ export type {
   MutationOptions,
   OutputSchema,
   OutputSchemaInput,
+  PagedFieldsQueryDefinition,
   PagedQueryOptions,
   QueryDefinition,
   QueryOptions,
   RunResultFor,
 } from "./definitions.ts"
 export { MutationNotAllowedError } from "./definitions.ts"
+export type {
+  AskedFields,
+  FieldsInput,
+  FieldsKey,
+  FieldsMarker,
+  FieldsOutput,
+  FieldsQueryExport,
+  OutputByFields,
+  PagedFieldsOutput,
+  PagedFieldsQueryExport,
+  PagedOutputByFields,
+} from "./fields/caller-types.ts"
+export type { RunRecord } from "./fields/output.ts"
+export type { Selection } from "./fields/selection.ts"
+export {
+  type FieldPath,
+  type FieldSchema,
+  type FieldShape,
+  type ListField,
+  list,
+  type RecordField,
+  record,
+} from "./fields/shape.ts"
 export {
   FieldValidationError,
   type FormMutationError,

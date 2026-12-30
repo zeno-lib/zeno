@@ -14,6 +14,13 @@ import {
   createDefineMutation as bindMutation,
   createDefineQuery as bindQuery,
 } from "./definitions.ts"
+import {
+  defineTestQuery,
+  inputJsonSchemaOf,
+  outputJsonSchemaOf,
+  requestContext,
+  validateWith,
+} from "./fixtures.test-utils.ts"
 import { FieldValidationError } from "./form-mutation-result.ts"
 import type { BearerOptions, ClaimsSource, SessionSource } from "./next.ts"
 import {
@@ -87,9 +94,6 @@ const createDefineMutation = <TContext extends DefinitionContext<unknown>>(
 const createDefineFormMutation = <TContext extends DefinitionContext<unknown>>(
   getContext: () => Promise<TContext>
 ) => bindFormMutation(getContext, asIs)
-const createDefineQuery = <TContext extends DefinitionContext<unknown>>(
-  getContext: () => Promise<TContext>
-) => bindQuery(getContext, asIs)
 
 describe("defineMutation", () => {
   const schema = z.object({ id: z.number().int().positive() }).strict()
@@ -604,10 +608,9 @@ describe("createRequestDb's read-only client", () => {
 
 describe("the object form", () => {
   const schema = z.object({ id: z.number().int().positive() }).strict()
-  const requestContext = { claims: { sub: "request-user" }, db: "request-db" }
 
   it("returns the same function, with its definition on a key a spread never copies", async () => {
-    const query = createDefineQuery(() => Promise.resolve(requestContext))({
+    const query = defineTestQuery({
       description: "Read one row.",
       name: "get_row",
       run: (db, input) => `${db}:${input.id}`,
@@ -727,7 +730,7 @@ describe("the object form", () => {
 
   it("a query's export answers what run returned, not what outputSchema lists", async () => {
     const row = { createdAt: new Date(0), note: "not listed", title: "a" }
-    const query = createDefineQuery(() => Promise.resolve(requestContext))({
+    const query = defineTestQuery({
       description: "Read one row.",
       name: "get_row",
       outputSchema: z.object({
@@ -803,7 +806,7 @@ describe("the object form", () => {
     "rejects %j, which a tool list could not use",
     (name) => {
       expect(() =>
-        createDefineQuery(() => Promise.resolve(requestContext))({
+        defineTestQuery({
           description: "Read rows.",
           name,
           run: () => null,
@@ -815,13 +818,12 @@ describe("the object form", () => {
 })
 
 describe("a paged query", () => {
-  const requestContext = { claims: { sub: "request-user" }, db: "request-db" }
   // Strict, so a test fails if `paged` doesn't add `limit` and `offset` to it.
   const filters = z
     .object({ status: z.enum(["open", "done"]).optional() })
     .strict()
   const definePaged = (paged: true | { maxLimit: number }) =>
-    createDefineQuery(() => Promise.resolve(requestContext))({
+    defineTestQuery({
       description: "List rows.",
       name: "list_rows",
       paged,
@@ -895,7 +897,7 @@ describe("a paged query", () => {
 
   it("runs the schema's own checks on the whole input, limit and offset with it", async () => {
     const seen: string[][] = []
-    const watched = createDefineQuery(() => Promise.resolve(requestContext))({
+    const watched = defineTestQuery({
       ...pagedOptions,
       schema: z.object({ tag: z.string().optional() }).superRefine((input) => {
         seen.push(Object.keys(input).sort())
@@ -907,14 +909,8 @@ describe("a paged query", () => {
   })
 
   it("describes limit and offset to a tool list", () => {
-    const standard = definePaged({ maxLimit: 10 }).definition.schema[
-      "~standard"
-    ] as {
-      jsonSchema: { input: (options: { target: string }) => unknown }
-    }
-
     expect(
-      standard.jsonSchema.input({ target: "draft-2020-12" })
+      inputJsonSchemaOf(definePaged({ maxLimit: 10 }).definition.schema)
     ).toMatchObject({
       additionalProperties: false,
       properties: {
@@ -927,9 +923,10 @@ describe("a paged query", () => {
   })
 
   it("leaves limit and offset out of the keys a tool's input requires", () => {
-    const { schema } = createDefineQuery(() => Promise.resolve(requestContext))(
-      { ...pagedOptions, schema: z.object({ authorId: z.number() }) }
-    ).definition
+    const { schema } = defineTestQuery({
+      ...pagedOptions,
+      schema: z.object({ authorId: z.number() }),
+    }).definition
     const standard = schema["~standard"] as {
       jsonSchema: { input: (options: { target: string }) => object }
     }
@@ -942,7 +939,6 @@ describe("a paged query", () => {
   })
 
   it("refuses a schema that takes limit or offset itself, and bounds that cross", () => {
-    const define = createDefineQuery(() => Promise.resolve(requestContext))
     const options = {
       description: "List rows.",
       name: "list_rows",
@@ -950,7 +946,7 @@ describe("a paged query", () => {
     }
 
     expect(() =>
-      define({
+      defineTestQuery({
         ...options,
         paged: true,
         schema: z.object({ limit: z.number() }),
@@ -959,14 +955,14 @@ describe("a paged query", () => {
       `"list_rows": paged adds limit and offset to its schema, which can't hold them already`
     )
     expect(() =>
-      define({
+      defineTestQuery({
         ...options,
         paged: true,
         schema: z.object({ offset: z.number() }),
       } as never)
     ).toThrow("paged adds limit and offset")
     expect(() =>
-      define({
+      defineTestQuery({
         ...options,
         paged: { defaultLimit: 60 },
         schema: filters,
@@ -975,9 +971,7 @@ describe("a paged query", () => {
   })
 
   it("builds a page's outputSchema from the item's", async () => {
-    const { outputSchema } = createDefineQuery(() =>
-      Promise.resolve(requestContext)
-    )({
+    const { outputSchema } = defineTestQuery({
       description: "List rows.",
       name: "list_rows",
       outputSchema: z.object({ name: z.string() }),
@@ -985,14 +979,9 @@ describe("a paged query", () => {
       run: () => ({ hasMore: false, items: [], total: 0 }),
       schema: filters,
     }).definition
-    const standard = outputSchema?.["~standard"] as unknown as {
-      jsonSchema: { output: (options: { target: string }) => unknown }
-      validate: (value: unknown) => unknown
-    }
+    const validate = validateWith(outputSchema)
 
-    expect(
-      standard.jsonSchema.output({ target: "draft-2020-12" })
-    ).toMatchObject({
+    expect(outputJsonSchemaOf(outputSchema)).toMatchObject({
       additionalProperties: false,
       properties: {
         hasMore: { type: "boolean" },
@@ -1005,7 +994,7 @@ describe("a paged query", () => {
       required: ["hasMore", "items", "total"],
     })
     expect(
-      await standard.validate({
+      await validate({
         extra: true,
         hasMore: false,
         items: [{ name: "Root", parent: "dropped" }],
@@ -1017,8 +1006,7 @@ describe("a paged query", () => {
   })
 
   it("can be called on a screen with a schema JSON Schema can't express", async () => {
-    const define = createDefineQuery(() => Promise.resolve(requestContext))
-    const byDate = define({
+    const byDate = defineTestQuery({
       ...pagedOptions,
       schema: z.object({ before: z.date().optional() }),
     })
@@ -1029,19 +1017,12 @@ describe("a paged query", () => {
   })
 
   it("keeps its schema's own description", () => {
-    const define = createDefineQuery(() => Promise.resolve(requestContext))
-    const query = define({
+    const query = defineTestQuery({
       ...pagedOptions,
       schema: z.object({ status: z.string() }).describe("Which posts to list"),
     })
 
-    expect(
-      (
-        query.definition.schema as unknown as {
-          "~standard": { jsonSchema: { input: (o: object) => unknown } }
-        }
-      )["~standard"].jsonSchema.input({ target: "draft-2020-12" })
-    ).toMatchObject({
+    expect(inputJsonSchemaOf(query.definition.schema)).toMatchObject({
       description: "Which posts to list",
       properties: { limit: {}, offset: {}, status: { type: "string" } },
       type: "object",

@@ -1,4 +1,32 @@
-import type { ZodType } from "zod"
+import type { core, ZodNullable, ZodObject, ZodType } from "zod"
+import type {
+  AgentOutput,
+  FieldsInput,
+  FieldsOutput,
+  FieldsQueryExport,
+  PagedFieldsOutput,
+  PagedFieldsQueryExport,
+} from "./fields/caller-types.ts"
+import type { RunRecord } from "./fields/output.ts"
+import {
+  pickAgentOutput,
+  pickAgentPage,
+  pickOutput,
+  pickPage,
+} from "./fields/output.ts"
+import {
+  describeFieldsQuery,
+  fieldsOutputSchemaOf,
+  withFieldsSchema,
+} from "./fields/schemas.ts"
+import type {
+  AskedSelection,
+  AskedTree,
+  Selection,
+} from "./fields/selection.ts"
+import type { FieldPath, FieldShape } from "./fields/shape.ts"
+import type { FieldsSpec } from "./fields/spec.ts"
+import { toFieldsSpec } from "./fields/spec.ts"
 import type { FormMutationResult, SchemaIssue } from "./form-mutation-result.ts"
 import {
   FieldValidationError,
@@ -30,8 +58,9 @@ export interface DefinitionSchema<TInput, TParsedInput> {
 export type OutputSchema = ZodType
 
 /**
- * The JSON `run`'s result must make: what `TOutputSchema` takes. `unknown` for
- * a schema typed only by its output, such as `z.ZodType<Post>`.
+ * The JSON `run`'s result must make: what `TOutputSchema`, or a field's schema
+ * in it, takes. `unknown` for a schema typed only by its output, such as
+ * `z.ZodType<Post>`.
  */
 export type OutputSchemaInput<TOutputSchema> = TOutputSchema extends {
   readonly _zod: { readonly input: unknown }
@@ -47,7 +76,7 @@ export type RunResultFor<TJson> =
   SerializesTo<TJson> | (null extends TJson ? undefined : never)
 
 /** The values whose JSON is `TJson`, such as a `Date` for a string. */
-type SerializesTo<TJson> = unknown extends TJson
+export type SerializesTo<TJson> = unknown extends TJson
   ? unknown
   : TJson extends string
     ? TJson | { toJSON: () => TJson }
@@ -184,8 +213,8 @@ async function assertAllowed<
 }
 
 /**
- * A query's input beside `limit` and `offset`. Zod types an empty object as
- * `Record<string, never>`, so here it is `{}`.
+ * A query's input beside `limit` and `offset`, or `fields`. Zod types an empty
+ * object as `Record<string, never>`, so here it is `{}`.
  */
 export type OwnInput<TInput> = [TInput] extends [Record<string, never>]
   ? string extends keyof TInput
@@ -230,26 +259,190 @@ interface PagedQuerySchema {
 }
 
 /**
- * What an object form query's `run` receives: the parsed input, with `limit`
- * and `offset` on a paged query.
+ * What `run` receives on a query with `defaultFields`: `TParsedInput`, the
+ * parsed input with a paged query's `limit` and `offset`, and `fields`, what
+ * the caller asked for.
  */
-export type QueryRunInput<
-  TParsedInput,
-  TPaged extends boolean,
-> = TPaged extends true ? TParsedInput & PageInput : TParsedInput
+export type FieldsRunInput<TParsedInput, TShape> = TParsedInput & {
+  readonly fields: Selection<TShape>
+}
 
 /**
- * What an object form query's `run` may resolve to: what its `outputSchema`
- * takes (`RunResultFor`), and on a paged query a page of them.
+ * The `definition` of a query with `defaultFields`: its input takes `fields`,
+ * and its `run` and `invoke` answer what an agent gets: any of the fields, each
+ * as the query's own `run` resolves to it, with each list as a page of its
+ * first rows. It keeps `defaultFields` and the `outputSchema` its tool shows.
  */
-export type QueryRunResult<TJson, TPaged extends boolean> = TPaged extends true
-  ? Page<RunResultFor<TJson>>
-  : RunResultFor<TJson>
+export type FieldsQueryDefinition<
+  TContext extends DefinitionContext<unknown>,
+  TInput,
+  TParsedInput,
+  TResult,
+  TShape extends FieldShape,
+  TDefaultPath extends FieldPath<TShape>,
+> = QueryDefinition<
+  TContext,
+  OwnInput<TInput> & FieldsInput<TShape>,
+  FieldsRunInput<OwnInput<TParsedInput>, TShape>,
+  // Its input is `unknown`, so any field but `id` may be missing.
+  AgentOutput<
+    FieldsOutput<TResult, TShape, TDefaultPath, readonly FieldPath<TShape>[]>,
+    TShape
+  >
+> & {
+  readonly defaultFields: readonly TDefaultPath[]
+  readonly outputSchema: OutputSchema
+}
+
+/**
+ * `FieldsQueryDefinition` of a paged query: its input also takes `limit` and
+ * `offset`, it answers a page, and it holds the bounds.
+ */
+export type PagedFieldsQueryDefinition<
+  TContext extends DefinitionContext<unknown>,
+  TInput,
+  TParsedInput,
+  TResult,
+  TShape extends FieldShape,
+  TDefaultPath extends FieldPath<TShape>,
+> = QueryDefinition<
+  TContext,
+  OwnInput<TInput> & Partial<PageInput> & FieldsInput<TShape>,
+  FieldsRunInput<OwnInput<TParsedInput> & PageInput, TShape>,
+  // Its input is `unknown`, so any field but `id` may be missing.
+  Page<
+    AgentOutput<
+      PagedFieldsOutput<
+        TResult,
+        TShape,
+        TDefaultPath,
+        readonly FieldPath<TShape>[]
+      >["items"][number],
+      TShape
+    >
+  >
+> & {
+  readonly defaultFields: readonly TDefaultPath[]
+  readonly outputSchema: OutputSchema
+  readonly paged: PageLimits
+}
+
+// Whether the query has `defaultFields`.
+type HasDefaultFields<TDefaultFields> = [TDefaultFields] extends [undefined]
+  ? false
+  : true
+
+/**
+ * The fields of the Zod object `TSchema` declares: its own, or those of the
+ * object inside `.nullable()`. `never` for any other schema.
+ */
+export type ObjectShapeOf<TSchema> =
+  TSchema extends ZodObject<infer TShape, core.$ZodObjectConfig>
+    ? TShape
+    : TSchema extends ZodNullable<
+          ZodObject<infer TShape, core.$ZodObjectConfig>
+        >
+      ? TShape
+      : never
+
+/**
+ * The fields of a query with `defaultFields` (as `TDefaultFields`): those of
+ * its `outputSchema`'s Zod object. `never` on any other query.
+ */
+export type FieldShapeOf<TSchema, TDefaultFields> =
+  HasDefaultFields<TDefaultFields> extends true
+    ? Extract<ObjectShapeOf<TSchema>, FieldShape>
+    : never
+
+/** The paths `defaultFields` (as `TDefaultFields`) names. */
+export type DefaultPathOf<TDefaultFields> =
+  TDefaultFields extends readonly (infer TPath extends string)[] ? TPath : never
+
+// Any Zod object, a strict or a loose one too.
+type AnyZodObject = ZodObject<core.$ZodShape, core.$ZodObjectConfig>
+
+type NotPickableItem =
+  "a paged query with defaultFields describes one item in outputSchema: a Zod object"
+
+type NotPickable =
+  "a query with defaultFields picks from its outputSchema: a Zod object, or one made .nullable()"
+
+type NoIdToPick =
+  "a query with defaultFields needs an id in its outputSchema: ids always come back"
+
+// `unknown` for an `outputSchema` a query with `defaultFields` takes, else why
+// TypeScript refuses it.
+type PickableSchema<TSchema, TPaged extends boolean> = TPaged extends true
+  ? TSchema extends AnyZodObject
+    ? NeedsId<TSchema>
+    : NotPickableItem
+  : TSchema extends AnyZodObject | ZodNullable<AnyZodObject>
+    ? NeedsId<TSchema>
+    : NotPickable
+
+type NeedsId<TSchema> = "id" extends keyof ObjectShapeOf<TSchema>
+  ? unknown
+  : NoIdToPick
+
+/** Why TypeScript refuses the schema of a query with `defaultFields` that takes `fields`. */
+type FieldsInSchema =
+  "a query with defaultFields adds fields to its schema, which can't hold it already"
+
+/**
+ * The schema of a query with `defaultFields`: a Zod object without `fields`,
+ * which the query adds. It names only its `shape`, as `PagedQuerySchema` does,
+ * so a helper that spreads a query's options keeps the query's own input and
+ * output types.
+ */
+interface FieldsQuerySchema {
+  readonly shape: {
+    readonly [key: string]: unknown
+    readonly fields?: FieldsInSchema
+  }
+}
+
+/**
+ * What an object form query's `run` receives: the parsed input, `limit` and
+ * `offset` on a paged query, and `fields` on a query with `defaultFields`.
+ */
+export type QueryRunInput<TParsedInput, TShape, TPaged extends boolean> = [
+  TShape,
+] extends [never]
+  ? WithPage<TParsedInput, TPaged>
+  : FieldsRunInput<WithPage<TParsedInput, TPaged>, TShape>
+
+type WithPage<TParsedInput, TPaged extends boolean> = TPaged extends true
+  ? TParsedInput & PageInput
+  : TParsedInput
+
+/**
+ * What an object form query's `run` may resolve to: on a paged query, a page of
+ * what it may resolve to on any other.
+ */
+export type QueryRunResult<
+  TJson,
+  TShape,
+  TPaged extends boolean,
+> = TPaged extends true
+  ? Page<RunAnswer<TJson, TShape>>
+  : RunAnswer<TJson, TShape>
+
+// What `run` may resolve to on a query that isn't paged: what its
+// `outputSchema` takes (`RunResultFor`). With `defaultFields`, a record of the
+// fields it loaded, or `null` too when the `outputSchema` is `.nullable()`.
+type RunAnswer<TJson, TShape> = [TShape] extends [never]
+  ? RunResultFor<TJson>
+  : RunRecord<TShape> | (null extends TJson ? null | undefined : never)
 
 /**
  * The object form of `defineQuery`. `outputSchema`, optional, is what the query
  * answers; on a paged query it is one item's, and `paged` adds `limit` and
  * `offset` to `schema`.
+ *
+ * `defaultFields` lets each caller pick the fields of `outputSchema` it gets,
+ * and names those it gets without picking. `run` may load the whole record,
+ * since the output keeps only the fields asked for, and receives the pick as
+ * `fields`, a `Selection`, to skip a slow part.
  */
 export type QueryOptions<
   TContext extends DefinitionContext<unknown>,
@@ -258,19 +451,34 @@ export type QueryOptions<
   TResult,
   TOutputSchema = OutputSchema,
   TPagedOption extends true | PageOptions | undefined = undefined,
+  TDefaultFields = undefined,
 > = DefinitionOptions &
   PagedKey<TPagedOption> & {
+    defaultFields?: TDefaultFields
     outputSchema?: TOutputSchema
     run: QueryRun<
       TContext,
-      QueryRunInput<TParsedInput, IsPaged<TPagedOption>>,
+      QueryRunInput<
+        TParsedInput,
+        FieldShapeOf<TOutputSchema, TDefaultFields>,
+        IsPaged<TPagedOption>
+      >,
       TResult
     >
-    // A paged query's schema must also be a Zod object without `limit` or
-    // `offset`; any other query takes any Standard Schema with a `parse`.
+    // A paged query's schema, or one with `defaultFields`, must also be a Zod
+    // object without the keys its query adds; any other query takes any
+    // Standard Schema with a `parse`.
     schema: DefinitionSchema<TInput, TParsedInput> &
-      (true extends IsPaged<TPagedOption> ? PagedQuerySchema : unknown)
-  }
+      (true extends IsPaged<TPagedOption> ? PagedQuerySchema : unknown) &
+      (true extends HasDefaultFields<TDefaultFields>
+        ? FieldsQuerySchema
+        : unknown)
+  } & (HasDefaultFields<TDefaultFields> extends true
+    ? {
+        outputSchema: TOutputSchema &
+          PickableSchema<NoInfer<TOutputSchema>, IsPaged<TPagedOption>>
+      }
+    : unknown)
 
 /**
  * `QueryOptions` for a paged query, which a helper that builds paged queries
@@ -291,7 +499,10 @@ export type PagedQueryOptions<
   true | PageOptions
 >
 
-/** What `defineQuery`'s object form returns for a query that isn't paged. */
+/**
+ * What `defineQuery`'s object form returns for a query that isn't paged and
+ * has no `defaultFields`.
+ */
 export type DefinedQuery<
   TContext extends DefinitionContext<unknown>,
   TInput,
@@ -303,8 +514,8 @@ export type DefinedQuery<
 >
 
 /**
- * What `defineQuery`'s object form returns for a paged query. Its definition
- * holds the bounds.
+ * What `defineQuery`'s object form returns for a paged query without
+ * `defaultFields`. Its definition holds the bounds.
  */
 export type DefinedPagedQuery<
   TContext extends DefinitionContext<unknown>,
@@ -321,6 +532,59 @@ export type DefinedPagedQuery<
     OwnInput<TParsedInput> & PageInput,
     TResult
   > & { readonly paged: PageLimits }
+>
+
+/**
+ * What `defineQuery`'s object form returns for a query with `defaultFields`
+ * that isn't paged: `TShape` holds the fields the caller may pick, and
+ * `TDefaultPath` those it returns when the caller doesn't say.
+ */
+export type DefinedFieldsQuery<
+  TContext extends DefinitionContext<unknown>,
+  TInput,
+  TParsedInput,
+  TResult,
+  TShape extends FieldShape,
+  TDefaultPath extends string,
+> = Defined<
+  FieldsQueryExport<OwnInput<TInput>, TResult, TShape, TDefaultPath>,
+  FieldsQueryDefinition<
+    TContext,
+    TInput,
+    TParsedInput,
+    TResult,
+    TShape,
+    TDefaultPath & FieldPath<TShape>
+  >
+>
+
+/**
+ * What `defineQuery`'s object form returns for a paged query with
+ * `defaultFields`: its export also takes `limit` and `offset`, and its
+ * definition holds the bounds.
+ */
+export type DefinedPagedFieldsQuery<
+  TContext extends DefinitionContext<unknown>,
+  TInput,
+  TParsedInput,
+  TResult,
+  TShape extends FieldShape,
+  TDefaultPath extends string,
+> = Defined<
+  PagedFieldsQueryExport<
+    OwnInput<TInput> & Partial<PageInput>,
+    TResult,
+    TShape,
+    TDefaultPath
+  >,
+  PagedFieldsQueryDefinition<
+    TContext,
+    TInput,
+    TParsedInput,
+    TResult,
+    TShape,
+    TDefaultPath & FieldPath<TShape>
+  >
 >
 
 /**
@@ -355,10 +619,12 @@ export interface FormMutationOptions<
 /**
  * What the object form keeps on the export's `definition` key, so a tool list
  * can describe it to a model and run it for a caller of its own. `invoke`
- * behaves exactly like the export, with the context passed in instead of the
- * request's: parse, then `run`, then `undefined` → `null`. A query runs in a
- * read-only transaction, so a `run` that writes fails instead of slipping past
- * the host's own permission prompt, which `readOnly` lets a host skip.
+ * behaves like the export, with the context passed in instead of the
+ * request's: parse, then `run`, then `undefined` → `null`. On a query with
+ * `defaultFields`, `invoke` answers each list's first rows, and the export
+ * every row. A query runs in a read-only transaction, so a `run` that writes
+ * fails instead of slipping past the host's own permission prompt, which
+ * `readOnly` lets a host skip.
  */
 export interface QueryDefinition<
   TContext extends DefinitionContext<unknown>,
@@ -373,6 +639,8 @@ export interface QueryDefinition<
   readonly kind: "query"
   /**
    * The schema of what the query answers; on a paged query, of the whole page.
+   * On a query with `defaultFields`, the one its tool shows, with every field
+   * but `id` optional.
    */
   readonly outputSchema?: OutputSchema
   /**
@@ -511,10 +779,15 @@ export interface DefineQuery<TContext extends DefinitionContext<unknown>> {
     TParsedInput,
     TResult extends QueryRunResult<
       OutputSchemaInput<TOutputSchema>,
+      FieldShapeOf<TOutputSchema, TDefaultFields>,
       IsPaged<TPagedOption>
     >,
     TOutputSchema extends OutputSchema = OutputSchema,
     TPagedOption extends true | PageOptions | undefined = undefined,
+    // The tuple itself, so `[]` turns picking on too.
+    const TDefaultFields extends
+      | readonly FieldPath<ObjectShapeOf<TOutputSchema>>[]
+      | undefined = undefined,
   >(
     options: QueryOptions<
       TContext,
@@ -522,11 +795,30 @@ export interface DefineQuery<TContext extends DefinitionContext<unknown>> {
       TParsedInput,
       TResult,
       TOutputSchema,
-      TPagedOption
+      TPagedOption,
+      TDefaultFields
     >
-  ): IsPaged<TPagedOption> extends true
-    ? DefinedPagedQuery<TContext, TInput, TParsedInput, TResult>
-    : DefinedQuery<TContext, TInput, TParsedInput, TResult>
+  ): [FieldShapeOf<TOutputSchema, TDefaultFields>] extends [never]
+    ? IsPaged<TPagedOption> extends true
+      ? DefinedPagedQuery<TContext, TInput, TParsedInput, TResult>
+      : DefinedQuery<TContext, TInput, TParsedInput, TResult>
+    : IsPaged<TPagedOption> extends true
+      ? DefinedPagedFieldsQuery<
+          TContext,
+          TInput,
+          TParsedInput,
+          TResult,
+          FieldShapeOf<TOutputSchema, TDefaultFields>,
+          DefaultPathOf<TDefaultFields>
+        >
+      : DefinedFieldsQuery<
+          TContext,
+          TInput,
+          TParsedInput,
+          TResult,
+          FieldShapeOf<TOutputSchema, TDefaultFields>,
+          DefaultPathOf<TDefaultFields>
+        >
 }
 
 // The tool name rules of MCP and of the model APIs, intersected.
@@ -577,6 +869,7 @@ type AnySchema = DefinitionSchema<unknown, unknown> &
 
 // The options only defineQuery takes.
 interface QueryOnlyOptions {
+  defaultFields?: readonly string[]
   outputSchema?: OutputSchema
   paged?: true | PageOptions
 }
@@ -586,6 +879,12 @@ type AnyOptions<TContext extends DefinitionContext<unknown>> = Omit<
   "schema"
 > &
   QueryOnlyOptions & { schema: AnySchema }
+
+// Every option but those only a query takes.
+type SharedOptions<TContext extends DefinitionContext<unknown>> = Omit<
+  AnyOptions<TContext>,
+  keyof QueryOnlyOptions
+>
 
 type AnyHandler<TContext extends DefinitionContext<unknown>> =
   DefinitionHandler<TContext, unknown, unknown>
@@ -600,25 +899,104 @@ type Runner<TContext extends DefinitionContext<unknown>> = (
   getContext: () => TContext | Promise<TContext>
 ) => Promise<unknown>
 
-// A query's options as the definition keeps them. A paged one's schema,
-// description and outputSchema gain the page.
-function prepareQueryOptions<TContext extends DefinitionContext<unknown>>({
-  outputSchema,
-  paged: pagedOption,
-  ...options
-}: AnyOptions<TContext>) {
-  const paged = pagedOption ? toPageLimits(pagedOption) : undefined
-  if (!paged) {
-    return { options, outputSchema, paged }
-  }
-  const pagedOutputSchema = outputSchema && pagedOutputSchemaOf(outputSchema)
+// A paged query's options, which take a page: its schema has `limit` and
+// `offset` too, and its description says how to page.
+function withPage<TContext extends DefinitionContext<unknown>>(
+  options: SharedOptions<TContext>,
+  paged: PageLimits
+): SharedOptions<TContext> {
+  const howToPage = describePage(paged)
   return {
-    options: {
-      ...options,
-      description: `${options.description} ${describePage(paged)}`,
-      schema: withPageSchema(options.name, options.schema, paged) as AnySchema,
-    },
-    outputSchema: pagedOutputSchema,
+    ...options,
+    description: `${options.description} ${howToPage}`,
+    schema: withPageSchema(options.name, options.schema, paged) as AnySchema,
+  }
+}
+
+// Keeps, of what a query's `run` resolves to, the fields its caller asked for.
+type Picker = (queryName: string, tree: AskedTree, result: unknown) => unknown
+
+// `run` of a query with `defaultFields`, answering what `pick` keeps.
+const withPick =
+  <TContext extends DefinitionContext<unknown>>(
+    { name, run }: SharedOptions<TContext>,
+    pick: Picker
+  ): AnyHandler<TContext> =>
+  async (db, input, context) => {
+    const { fields } = input as { readonly fields: AskedSelection }
+    const result = await run(db, input, context)
+    return pick(name, fields.tree, result)
+  }
+
+// The options of a query with `defaultFields`, as an agent runs it: its schema
+// takes `fields` too, its description gives each list's limit, and `run`
+// answers what `pick` keeps. A paged query's page goes in first: no key can be
+// added after `fields`.
+const withFields = <TContext extends DefinitionContext<unknown>>(
+  options: SharedOptions<TContext>,
+  spec: FieldsSpec,
+  pick: Picker
+): SharedOptions<TContext> => ({
+  ...options,
+  description: describeFieldsQuery(options.description, spec),
+  run: withPick(options, pick),
+  schema: withFieldsSchema(options.schema, spec) as AnySchema,
+})
+
+// What `defineQuery` builds a query from: the options with everything `paged`
+// and `defaultFields` add to them, and the `run` of its export. With
+// `defaultFields`, your own code gets every row of a list, since a form that
+// saved part of one would delete the rest, and an agent the first ones.
+interface PreparedQuery<TContext extends DefinitionContext<unknown>> {
+  readonly defaultFields?: readonly string[]
+  readonly exportRun: AnyHandler<TContext>
+  readonly options: SharedOptions<TContext>
+  readonly outputSchema?: OutputSchema
+  readonly paged?: PageLimits
+}
+
+function prepareQuery<TContext extends DefinitionContext<unknown>>({
+  defaultFields,
+  outputSchema,
+  paged,
+  ...own
+}: AnyOptions<TContext>): PreparedQuery<TContext> {
+  // `defineQuery`'s types require an `outputSchema` with `defaultFields`.
+  const spec =
+    defaultFields &&
+    toFieldsSpec(own.name, outputSchema as OutputSchema, defaultFields)
+
+  if (paged) {
+    return preparePagedQuery(own, toPageLimits(paged), outputSchema, spec)
+  }
+  if (!spec) {
+    return { exportRun: own.run, options: own, outputSchema }
+  }
+  return {
+    defaultFields,
+    exportRun: withPick(own, pickOutput),
+    options: withFields(own, spec, pickAgentOutput),
+    outputSchema: fieldsOutputSchemaOf(spec),
+  }
+}
+
+// `itemSchema` and `spec` describe one item of the page.
+function preparePagedQuery<TContext extends DefinitionContext<unknown>>(
+  own: SharedOptions<TContext>,
+  paged: PageLimits,
+  itemSchema: OutputSchema | undefined,
+  spec: FieldsSpec | undefined
+): PreparedQuery<TContext> {
+  const options = withPage(own, paged)
+  if (!spec) {
+    const outputSchema = itemSchema && pagedOutputSchemaOf(itemSchema)
+    return { exportRun: own.run, options, outputSchema, paged }
+  }
+  return {
+    defaultFields: spec.defaultFields,
+    exportRun: withPick(own, pickPage),
+    options: withFields(options, spec, pickAgentPage),
+    outputSchema: pagedOutputSchemaOf(fieldsOutputSchemaOf(spec)),
     paged,
   }
 }
@@ -710,14 +1088,15 @@ export function createDefineQuery<TContext extends DefinitionContext<unknown>>(
       const runner = createRunner(schemaOrOptions as AnySchema, handler)
       return (input: unknown) => runner(input, getContext)
     }
-    const { options, outputSchema, paged } = prepareQueryOptions(
-      schemaOrOptions as AnyOptions<TContext>
-    )
+    const { defaultFields, exportRun, options, outputSchema, paged } =
+      prepareQuery(schemaOrOptions as AnyOptions<TContext>)
     const runner = createRunner(options.schema, options.run)
+    const exportRunner = createRunner(options.schema, exportRun)
     return withDefinition(
       (input: unknown) =>
-        runner(input, async () => toReadOnlyContext(await getContext())),
+        exportRunner(input, async () => toReadOnlyContext(await getContext())),
       {
+        ...(defaultFields ? { defaultFields } : {}),
         description: options.description,
         invoke: (input: unknown, context: TContext) =>
           runner(input, () => toReadOnlyContext(context)),

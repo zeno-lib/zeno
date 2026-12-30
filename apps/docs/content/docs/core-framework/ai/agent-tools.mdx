@@ -50,6 +50,9 @@ tables:
   the schema goes at the end of the tool's description. The model reads it on every request, so
   keep it small. See
   [What a query answers](/docs/core-framework/data-management/database/querying#what-a-query-answers).
+- **Fields the model picks** with each call, so one query can answer with only the address, or
+  with the debts too. See
+  [Queries whose caller picks the fields](/docs/core-framework/data-management/database/querying#queries-whose-caller-picks-the-fields).
 
 ```typescript title="app/posts/queries.ts"
 export const listPostsQuery = defineQuery({

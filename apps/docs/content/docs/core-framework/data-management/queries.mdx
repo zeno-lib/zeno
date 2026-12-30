@@ -201,6 +201,22 @@ import * as queries from "@/app/posts/queries"
 Outside such a boundary, a call on the server throws. The hydration gate in `QuerySuspense`
 keeps suspense queries off the server render, as it does for Server Functions.
 
+### Queries whose caller picks the fields
+
+A query with `defaultFields`, whose caller [picks its fields](/docs/core-framework/data-management/database/querying#queries-whose-caller-picks-the-fields),
+answers the fields a call names, and `callQuery` types the output by them. **Put `fields` in the
+query key**: calls that ask for different fields get different outputs.
+
+```typescript title="app/properties/query-options.ts"
+const fields = ["address", "debts.lender"] as const
+
+export const propertyQueryOptions = (id: number) =>
+  queryOptions({
+    queryFn: (context) => callQuery("getPropertyQuery", { id, fields }, context),
+    queryKey: ["property", id, fields],
+  })
+```
+
 ## Timing presets
 
 Spread a preset as the first property of `queryOptions` instead of inventing a `staleTime`:

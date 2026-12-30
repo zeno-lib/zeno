@@ -13,6 +13,7 @@ import {
   getHiddenPostQuery,
   getNullablePostQuery,
   getPostQuery,
+  getPropertyQuery,
   getPublishedOnQuery,
   getViewsQuery,
   listPostsQuery,
@@ -302,6 +303,34 @@ describe("createMcpRoute", () => {
         })
       }
     )
+
+    it("lists a query's fields, and answers only the ones asked for", async () => {
+      const fieldsRoute = createMcpRoute({
+        getContext: getBearerContext,
+        name: "example",
+        queries: [getPropertyQuery],
+        resourceMetadataUrl: METADATA_URL,
+        version: "1.0.0",
+      })
+      const connected = await connect({ pin: "2026-07-28" }, fieldsRoute)
+
+      const [tool] = (await connected.listTools()).tools
+      const asked = await connected.callTool({
+        arguments: { fields: ["debts.lender"], id: 7 },
+        name: "get_property",
+      })
+
+      expect(tool?.inputSchema.properties).toHaveProperty("fields")
+      expect(tool?.outputSchema).toMatchObject({
+        properties: { debts: { required: ["hasMore", "items", "total"] } },
+        required: ["id"],
+        type: "object",
+      })
+      expect(asked.structuredContent).toEqual({
+        debts: { hasMore: true, items: [{ id: 1, lender: "UBS" }], total: 2 },
+        id: 7,
+      })
+    })
   })
 
   it("answers a request without a valid token with a 401 that points at the metadata", async () => {
