@@ -95,13 +95,10 @@
     "drizzle-orm": "1.0.0-rc.6",
     "postgres": ">=3.4",
     "react": ">=19",
-    "zod": ">=4"
+    "zod": ">=4.5.3"
   },
   "peerDependenciesMeta": {
     "react": {
-      "optional": true
-    },
-    "zod": {
       "optional": true
     }
   },

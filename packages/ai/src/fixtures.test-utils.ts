@@ -99,6 +99,58 @@ export const getCheckedPostQuery = defineQuery({
   }),
 })
 
+/** A query whose outputSchema leaves `body` out, and that answers `null` for 9. */
+export const getNullablePostQuery = defineQuery({
+  description: "Read one post, or null when the user can't see it.",
+  name: "get_nullable_post",
+  outputSchema: z.object({ id: z.number(), title: z.string() }).nullable(),
+  run: (_db, { id }) =>
+    id === 9 ? undefined : { body: "Long text", id, title: "Draft" },
+  schema: z.object({ id: z.number() }),
+})
+
+/**
+ * A query that returns what its outputSchema refuses, which TypeScript can't
+ * see: a `Date` where the schema says `z.iso.date()`.
+ */
+export const getPublishedOnQuery = defineQuery({
+  description: "Read the day a post was published.",
+  name: "get_published_on",
+  outputSchema: z.object({ id: z.number(), publishedOn: z.iso.date() }),
+  run: () => ({ id: 7, publishedOn: new Date("2026-12-14T09:30:00Z") }),
+  schema: z.object({}),
+})
+
+/**
+ * A query whose array and tuple each return an `undefined` item, which JSON
+ * sends as `null`, which they refuse. The casts stand for a looser `run`.
+ */
+export const getOptionalItemsQuery = defineQuery({
+  description: "Read view counts.",
+  name: "get_optional_items",
+  outputSchema: z.object({
+    pair: z.tuple([z.string(), z.number().optional()]),
+    views: z.array(z.number().optional()),
+  }),
+  run: (_db) => ({
+    pair: ["launch", undefined] as unknown as [string, number],
+    views: [1, undefined] as number[],
+  }),
+  schema: z.object({}),
+})
+
+/**
+ * A query whose outputSchema turns a string into a number, so its output is not
+ * valid input for that schema.
+ */
+export const getViewsQuery = defineQuery({
+  description: "Read a post's view count.",
+  name: "get_views",
+  outputSchema: z.object({ views: z.string().pipe(z.coerce.number()) }),
+  run: () => ({ views: "12" }),
+  schema: z.object({}),
+})
+
 export const renamePostMutation = defineMutation({
   describeChange: (_db, input) => ({
     changes: [{ field: "title", from: "Draft", to: input.title }],

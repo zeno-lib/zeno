@@ -9,8 +9,12 @@ import type {
   AgentMutation,
   AgentMutationDefinition,
   AgentQuery,
-} from "./agent-tools.ts"
-import { checkAgentTools, formatChange, schemaParts } from "./agent-tools.ts"
+} from "./agent-definitions.ts"
+import {
+  checkAgentDefinitions,
+  formatChange,
+  toInputParts,
+} from "./agent-definitions.ts"
 import { cardHtml } from "./approval-card/html.ts"
 import type { ApprovalContent, ProposalRefusal } from "./approval-protocol.ts"
 import { APPLY_TOOL, CARD_URI, PROPOSAL_META_KEY } from "./approval-protocol.ts"
@@ -162,7 +166,7 @@ const userOf = (context: unknown): string => {
 }
 
 // The card's data, and the text a plain client (or the model) reads.
-const answer = (
+const approvalOutput = (
   content: ApprovalContent,
   text: string,
   meta?: CallToolResult["_meta"]
@@ -176,7 +180,7 @@ const answer = (
 })
 
 // What `apply_change` answers, and what it reports to `onToolCall`.
-type Answer = {
+type ApplyOutput = {
   readonly outcome: McpToolOutcome
   readonly result: CallToolResult
 }
@@ -184,27 +188,27 @@ type Answer = {
 const refused = (
   reason: Exclude<ProposalRefusal, "stale">,
   message: string
-): Answer => ({
+): ApplyOutput => ({
   outcome: { error: new ProposalRefusedError(reason, message), ok: false },
-  result: answer({ message, status: reason }, message),
+  result: approvalOutput({ message, status: reason }, message),
 })
 
-const failed = (error: unknown): Answer => {
+const failed = (error: unknown): ApplyOutput => {
   const message = `The change could not be saved: ${errorMessage(error)}`
   return {
     outcome: { error, ok: false },
-    result: answer({ message, status: "failed" }, message),
+    result: approvalOutput({ message, status: "failed" }, message),
   }
 }
 
 // Runs a step whose throw ends the apply as `failed`.
 const attempt = async <T>(
   step: () => T | Promise<T>
-): Promise<{ value: T } | { answer: Answer }> => {
+): Promise<{ value: T } | { output: ApplyOutput }> => {
   try {
     return { value: await step() }
   } catch (error) {
-    return { answer: failed(error) }
+    return { output: failed(error) }
   }
 }
 
@@ -221,11 +225,11 @@ export type PreparedMutations<TContext> = {
 /**
  * Checks `mutations` and `approval` when the route is built, so a mistake
  * fails there and not on a request. It throws on an entry that isn't an
- * object-form export, a query among the mutations, two tools with one name
- * across queries and mutations, a mutation without `describeChange`, a schema
- * that can't describe itself as JSON Schema, a tool named `apply_change`, a
- * secret shorter than 32 characters, a `ttlSeconds` that isn't a positive
- * number, and an `enabled` that isn't a function.
+ * object-form export, a query among the mutations, two definitions with one
+ * name across queries and mutations, a mutation without `describeChange`, a
+ * schema that can't describe itself as JSON Schema, a tool named
+ * `apply_change`, a secret shorter than 32 characters, a `ttlSeconds` that
+ * isn't a positive number, and an `enabled` that isn't a function.
  *
  * Without `approval`, it checks the mutations and returns `undefined`: the
  * route serves queries only. A bad mutation then fails wherever the route is
@@ -244,7 +248,7 @@ export function prepareMutations<TContext>(
     }
   }
   const all = [...queries, ...mutations]
-  checkAgentTools<TContext>(all)
+  checkAgentDefinitions<TContext>(all)
   if (all.some(({ definition }) => definition.name === APPLY_TOOL)) {
     throw new TypeError(
       `"${APPLY_TOOL}" is the name of the tool that applies a mutation`
@@ -276,11 +280,11 @@ export function prepareMutations<TContext>(
     throw new TypeError("approval.enabled must be a function")
   }
   const seal = createProposalSeal(secrets)
-  // Once per route: `schemaParts` checks the schema and keeps its JSON Schema.
+  // Once per route, not per request.
   const mutationTools = new Map(
     mutations.map(({ definition }) => [
       definition.name,
-      { definition, ...schemaParts(definition) },
+      { definition, ...toInputParts(definition) },
     ])
   )
 
@@ -319,7 +323,7 @@ export function prepareMutations<TContext>(
   const open = async (
     proposal: Proposal,
     context: TContext
-  ): Promise<Opened | Answer> => {
+  ): Promise<Opened | ApplyOutput> => {
     const definition = mutationTools.get(proposal.tool)?.definition
     if (!definition) {
       return refused("invalid", "This proposal was not made by this server.")
@@ -331,8 +335,8 @@ export function prepareMutations<TContext>(
       )
     }
     const user = await attempt(() => userOf(context))
-    if ("answer" in user) {
-      return user.answer
+    if ("output" in user) {
+      return user.output
     }
     if (proposal.user !== user.value) {
       return refused("wrong-user", "This proposal was made for another user.")
@@ -348,8 +352,8 @@ export function prepareMutations<TContext>(
         context
       )
     )
-    if ("answer" in first) {
-      return first.answer
+    if ("output" in first) {
+      return first.output
     }
     if (!first.value) {
       return refused("used", "This change was already confirmed.")
@@ -362,7 +366,7 @@ export function prepareMutations<TContext>(
   const apply = async (
     { definition, proposal, user }: Opened,
     context: TContext
-  ): Promise<Answer> => {
+  ): Promise<ApplyOutput> => {
     const described = await attempt(async () => {
       const change = await definition.describe(proposal.input, context)
       if (!change) {
@@ -370,8 +374,8 @@ export function prepareMutations<TContext>(
       }
       return change
     })
-    if ("answer" in described) {
-      return described.answer
+    if ("output" in described) {
+      return described.output
     }
     const change = described.value
     if (!startsFrom(proposal.from, change)) {
@@ -383,7 +387,7 @@ export function prepareMutations<TContext>(
           error: new ProposalRefusedError("stale", message),
           ok: false,
         },
-        result: answer(
+        result: approvalOutput(
           { change, status: "stale" },
           `${message}\nConfirming now would make this change:\n${formatChange(change)}`,
           fresh.meta
@@ -393,18 +397,18 @@ export function prepareMutations<TContext>(
     const invoked = await attempt(() =>
       definition.invoke(proposal.input, context)
     )
-    if ("answer" in invoked) {
-      return invoked.answer
+    if ("output" in invoked) {
+      return invoked.output
     }
     const refusal = formRefusal(invoked.value)
     return {
       outcome: { ok: true, result: invoked.value },
       result: refusal
-        ? answer(
+        ? approvalOutput(
             { message: refusal, status: "failed" },
             `The change was not saved: ${refusal}`
           )
-        : answer(
+        : approvalOutput(
             { change, status: "applied" },
             `Saved:\n${formatChange(change)}`
           ),
@@ -419,7 +423,7 @@ export function prepareMutations<TContext>(
       definition,
       jsonSchema,
       validate,
-    }: ReturnType<typeof schemaParts> & {
+    }: ReturnType<typeof toInputParts> & {
       definition: AgentMutationDefinition<TContext>
     }
   ) => {
@@ -453,7 +457,7 @@ export function prepareMutations<TContext>(
           ok: true,
           result: { change, proposalId: proposal.id },
         })
-        return answer(
+        return approvalOutput(
           { change, status: "proposed" },
           `Proposed, not saved:\n${formatChange(change)}\n\nThe user sees this change in a card with Confirm and Cancel. Nothing is saved until they confirm it there.`,
           proposal.meta
@@ -479,7 +483,7 @@ export function prepareMutations<TContext>(
       },
       async ({ input, startedAt }: CheckedInput) => {
         let proposal: Proposal | null = null
-        let done: Answer
+        let done: ApplyOutput
         // Every path ends in `ended`, so `onToolCall` sees each Confirm.
         try {
           proposal = await seal.open((input as { proposal: string }).proposal)

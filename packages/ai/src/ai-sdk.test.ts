@@ -1,10 +1,17 @@
 import type { ModelMessage, ToolApprovalResponse } from "ai"
-import { generateText } from "ai"
+import { generateText, validateUIMessages } from "ai"
 import { MockLanguageModelV4 } from "ai/test"
 import { beforeEach, describe, expect, it } from "vitest"
+import { z } from "zod"
+import type { AiSdkTools } from "./ai-sdk.ts"
+import { OutputValidationError, toAiSdkTools } from "./ai-sdk.ts"
 import {
   context,
+  getNullablePostQuery,
+  getOptionalItemsQuery,
   getPostQuery,
+  getPublishedOnQuery,
+  getViewsQuery,
   received,
   renameHiddenPostMutation,
   renamePostMutation,
@@ -13,8 +20,6 @@ import {
   titles,
   undescribedMutation,
 } from "./fixtures.test-utils.ts"
-import type { AiSdkTools } from "./tools.ts"
-import { toAiSdkTools } from "./tools.ts"
 
 const usage = {
   inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
@@ -48,6 +53,13 @@ const callTool = (toolName: string, input: unknown) =>
             }
       ),
   })
+
+/** The JSON Schema `getNullablePostQuery`'s tool description ends with. */
+const outputSchemaIn = (description = ""): unknown => {
+  const own = getNullablePostQuery.definition.description
+  expect(description.slice(0, own.length)).toBe(own)
+  return JSON.parse(description.slice(description.indexOf("{", own.length)))
+}
 
 const run = (toolName: string, input: unknown) => {
   const { toolApproval, tools } = toAiSdkTools(
@@ -118,6 +130,119 @@ describe("toAiSdkTools", () => {
       { output: { id: 7, title: "Draft" } },
     ])
     expect(received).toEqual([{ id: 7 }])
+  })
+
+  it("checks each query's output against its outputSchema", async () => {
+    const { tools } = toAiSdkTools(
+      [getNullablePostQuery, getPublishedOnQuery],
+      context
+    )
+    const ask = (toolName: string, input: unknown) =>
+      generateText({ model: callTool(toolName, input), prompt: "Go.", tools })
+
+    const found = await ask("get_nullable_post", { id: 7 })
+    const refused = await ask("get_published_on", {})
+
+    expect(found.toolResults).toMatchObject([
+      { output: { id: 7, title: "Draft" } },
+    ])
+    expect(found.toolResults[0]?.output).not.toHaveProperty("body")
+    expect(refused.content).toContainEqual(
+      expect.objectContaining({
+        error: expect.any(OutputValidationError),
+        type: "tool-error",
+      })
+    )
+  })
+
+  it("fails a query whose array or tuple holds an undefined item, which JSON sends as null", async () => {
+    const { tools } = toAiSdkTools([getOptionalItemsQuery], context)
+    const answered = await generateText({
+      model: callTool("get_optional_items", {}),
+      prompt: "Go.",
+      tools,
+    })
+
+    expect(answered.content).toContainEqual(
+      expect.objectContaining({
+        error: expect.objectContaining({
+          issues: [
+            expect.objectContaining({ path: ["pair", 1] }),
+            expect.objectContaining({ path: ["views", 1] }),
+          ],
+        }),
+        type: "tool-error",
+      })
+    )
+  })
+
+  it("shows the model a query's outputSchema in its description", async () => {
+    const { tools } = toAiSdkTools([getNullablePostQuery], context)
+    const model = callTool("get_nullable_post", { id: 7 })
+    await generateText({ model, prompt: "Go.", tools })
+
+    const [shown] = model.doGenerateCalls[0]?.tools ?? []
+    expect(
+      outputSchemaIn(shown?.type === "function" ? shown.description : "")
+    ).toMatchObject({
+      anyOf: [{ properties: { title: { type: "string" } } }, { type: "null" }],
+    })
+  })
+
+  it("checks an output once, and not again when its chat loads", async () => {
+    const { tools } = toAiSdkTools([getViewsQuery], context)
+    const answered = await generateText({
+      model: callTool("get_views", {}),
+      prompt: "Go.",
+      tools,
+    })
+    const [result] = answered.toolResults
+
+    expect(result?.output).toEqual({ views: 12 })
+    // With an `outputSchema` on the tool, AI SDK would check the stored output
+    // again here, and refuse the number.
+    await expect(
+      validateUIMessages({
+        messages: [
+          {
+            id: "reply",
+            parts: [
+              {
+                input: result?.input,
+                output: result?.output,
+                state: "output-available",
+                toolCallId: result?.toolCallId,
+                type: "tool-get_views",
+              },
+            ],
+            role: "assistant",
+          },
+        ],
+        tools,
+      })
+    ).resolves.toMatchObject([{ parts: [{ output: { views: 12 } }] }])
+  })
+
+  it("ends the description with the outputSchema as Zod writes it, patterns and formats included", () => {
+    const variant = {
+      definition: {
+        ...getNullablePostQuery.definition,
+        outputSchema: z.object({
+          id: z.uuid(),
+          price: z.number().multipleOf(0.01),
+        }),
+      },
+    }
+    const { tools } = toAiSdkTools([variant], context)
+
+    expect(
+      outputSchemaIn(String(tools.get_nullable_post?.description))
+    ).toMatchObject({
+      properties: {
+        id: { format: "uuid", pattern: expect.any(String) },
+        price: { multipleOf: 0.01 },
+      },
+    })
   })
 
   it("holds a mutation for approval, with the change as the reason", async () => {
@@ -209,9 +334,33 @@ describe("toAiSdkTools", () => {
     )
   })
 
-  it("refuses two tools with one name", () => {
+  it("refuses a schema or an outputSchema JSON Schema can't express when the tools are built", () => {
+    const since = z.object({ since: z.date() })
+
+    expect(() =>
+      toAiSdkTools(
+        [{ definition: { ...getPostQuery.definition, schema: since } }],
+        context
+      )
+    ).toThrow("Date cannot be represented in JSON Schema")
+    expect(() =>
+      toAiSdkTools(
+        [
+          {
+            definition: {
+              ...getNullablePostQuery.definition,
+              outputSchema: since,
+            },
+          },
+        ],
+        context
+      )
+    ).toThrow("Date cannot be represented in JSON Schema")
+  })
+
+  it("refuses two definitions with one name", () => {
     expect(() => toAiSdkTools([getPostQuery, getPostQuery], context)).toThrow(
-      'Two agent tools are named "get_post"'
+      'Two agent definitions are named "get_post"'
     )
   })
 })

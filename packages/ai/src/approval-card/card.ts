@@ -9,7 +9,7 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps"
 import type { ChangeDescription } from "@zeno-lib/db/next"
-import { formatValue, singleLine } from "../agent-tools.ts"
+import { formatValue, singleLine } from "../agent-definitions.ts"
 import type { ApprovalContent } from "../approval-protocol.ts"
 import { APPLY_TOOL, PROPOSAL_META_KEY } from "../approval-protocol.ts"
 

@@ -112,7 +112,7 @@ expires (an hour by default). Set `confirmSession: true` to check the session on
 import { createMcpRoute } from "@zeno-lib/ai/mcp"
 import { getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/server"
 import { getBearerContext } from "{project}-db/server-db"
-import { agentQueries } from "@/app/agent-tools"
+import { agentQueries } from "@/app/ai/queries"
 
 export const { GET, POST, DELETE } = createMcpRoute({
   name: "acme",
@@ -130,6 +130,14 @@ export const { GET, POST, DELETE } = createMcpRoute({
   `WWW-Authenticate` header that points at the metadata below.
 - The route is stateless: each request gets a fresh MCP server. It answers the 2026-07-28 revision
   and the 2025-era `initialize` handshake clients fall back to.
+- A query answers its JSON twice, as `structuredContent` and as text for clients that read only
+  text. With an [`outputSchema`](/docs/core-framework/data-management/database/querying#what-a-query-answers),
+  both hold only the keys it lists. On the 2025 revision, `structuredContent` must be an object.
+  It is `{ "result": … }` for a `null` or a list, and for every answer of a query whose
+  `outputSchema` allows one. The text stays the bare JSON.
+- A client checks each answer against the tool list it fetched last. Adding a key to an
+  `outputSchema` is safe. When a query starts to answer something new, such as another enum value
+  or a `null`, a client with the old list refuses it until it fetches the list again.
 - `setup(server, context)` runs on each request's server after the tools are registered, to add a
   resource or a tool of your own. `monitorMcpServer` from `@zeno-lib/sentry/mcp` is one: it traces
   the calls in Sentry without their input or result
@@ -174,7 +182,8 @@ user  → Confirm → apply_change({ proposal }) → checks → describe again �
 
 ```typescript title="app/mcp/route.ts"
 import { createMcpRoute } from "@zeno-lib/ai/mcp"
-import { agentMutations, agentQueries } from "@/app/agent-tools"
+import { agentMutations } from "@/app/ai/mutations"
+import { agentQueries } from "@/app/ai/queries"
 
 export const { GET, POST, DELETE } = createMcpRoute({
   // …
@@ -275,7 +284,7 @@ record of who called what:
 export const { GET, POST, DELETE } = createMcpRoute({
   // …
   onToolCall: async (call, { claims, via }) => {
-    // A paged read returns { items, total, hasMore }.
+    // A paged query returns { items, total, hasMore }.
     const page = call.ok
       ? (call.result as { items?: unknown[]; total?: number } | null)
       : null
@@ -300,15 +309,16 @@ const toText = (value: unknown) =>
   )
 ```
 
-- `call.input` is the input as the tool's schema parsed it, with a paged read's `limit` and `offset`
+- `call.input` is the input as the tool's schema parsed it, with a paged query's `limit` and `offset`
   filled in. It can hold what JSON can't (a `bigint` from a transform), and a refused call's input
   is whatever the client sent, at any size: turn it into bounded text before you store it.
-  `call.result` is what the definition returned, before it became JSON text: what to count from it
-  is yours to pick.
+  `call.result` is what the definition returned, before it became JSON text. It still holds the
+  keys an `outputSchema` leaves out, so store only what you need from it.
 - A failed call has `ok: false` and the `error` the tool threw. Input the schema refuses is reported
-  too, with the arguments the client sent and a `ToolInputError` whose message names each refused
-  field and whose `issues` hold the details; the tool never ran. A schema that throws is reported
-  with what it threw.
+  too, with the arguments the client sent and an `InputValidationError` whose message names each
+  refused field and whose `issues` hold the details; the tool never ran. A schema that throws is
+  reported with what it threw. An answer the `outputSchema` refuses is reported with an
+  `OutputValidationError`, which names the fields the same way.
 - The answer waits for `onToolCall`, so the record is written before the client sees the result:
   on a serverless host, work left running after the response can be frozen or dropped. Its time
   adds to every call's, so keep it to one write and bound it (a statement timeout).

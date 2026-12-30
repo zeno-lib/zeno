@@ -1,7 +1,8 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { ToolSchema } from "./agent-tools.ts"
+import type { StandardSchemaWithJson } from "./agent-definitions.ts"
+import { describeIssue } from "./parse-output.ts"
 
-/** How a tool call ended: what the tool returned, or why it failed. */
+/** How a tool call ended: its result, or why it failed. */
 export type McpToolOutcome =
   | {
       readonly ok: true
@@ -15,9 +16,9 @@ export type McpToolOutcome =
   | {
       readonly ok: false
       /**
-       * What the tool threw, or a `ToolInputError` when its schema refused
-       * the input and it never ran. A schema that throws is reported with
-       * what it threw. `apply_change` reports a proposal it refused with a
+       * What the tool threw, or an `InputValidationError` when its schema
+       * refused the input and it never ran. A schema that throws is reported
+       * with what it threw. `apply_change` reports a proposal it refused with a
        * `ProposalRefusedError`.
        */
       readonly error: unknown
@@ -32,13 +33,13 @@ export type McpToolCall = McpToolOutcome & {
   readonly name: string
   /**
    * The input as the tool's schema parsed it, defaults filled in (a paged
-   * read's `limit` and `offset`). When the schema refused it, the arguments
+   * query's `limit` and `offset`). When the schema refused it, the arguments
    * the client sent. For `apply_change`, once its proposal verifies,
    * `{ proposalId, tool, input }`: the mutation it applies, and the input the
    * model sent that mutation, unparsed.
    */
   readonly input: unknown
-  /** From the input's validation to the tool's answer, in milliseconds. */
+  /** From the input's validation to the tool's output, in milliseconds. */
   readonly durationMs: number
 }
 
@@ -47,27 +48,17 @@ export type McpToolCall = McpToolOutcome & {
  * never ran, and the client got the MCP SDK's `Input validation error` for the
  * same issues.
  */
-export class ToolInputError extends Error {
-  override readonly name = "ToolInputError"
+export class InputValidationError extends Error {
+  override readonly name = "InputValidationError"
   /** The schema's issues, as Standard Schema reports them. */
   readonly issues: readonly StandardSchemaV1.Issue[]
 
-  constructor(tool: string, issues: readonly StandardSchemaV1.Issue[]) {
+  constructor(name: string, issues: readonly StandardSchemaV1.Issue[]) {
     super(
-      `Invalid arguments for tool ${tool}: ${issues.map(describeIssue).join(", ")}`
+      `The input of "${name}" doesn't match its schema: ${issues.map(describeIssue).join(", ")}`
     )
     this.issues = issues
   }
-}
-
-// `limit: Too big`: the field first, so a stored message says which one.
-const describeIssue = ({ message, path = [] }: StandardSchemaV1.Issue) => {
-  const field = path
-    .map((segment) =>
-      String(typeof segment === "object" ? segment.key : segment)
-    )
-    .join(".")
-  return field ? `${field}: ${message}` : message
 }
 
 // What a served tool's input validates to: the raw input, which `invoke`
@@ -79,8 +70,8 @@ export type CheckedInput = {
   readonly startedAt: number
 }
 
-export type Validate = ToolSchema["~standard"]["validate"]
-export type JsonSchema = ToolSchema["~standard"]["jsonSchema"]
+export type Validate = StandardSchemaWithJson["~standard"]["validate"]
+export type JsonSchema = StandardSchemaWithJson["~standard"]["jsonSchema"]
 
 /** One request's view of `onToolCall`, bound to the caller's context. */
 export type CallReporting = {
@@ -92,15 +83,14 @@ export type CallReporting = {
     outcome: McpToolOutcome
   ) => Promise<void>
   /**
-   * A tool's input schema: it checks the input like `toolSchema`, passes the
-   * raw input on beside the parsed one, and reports a refusal. The MCP SDK
-   * still refuses the call itself; this only watches.
+   * A tool's input schema like `toInputSchema`'s, that also reports a
+   * refusal. The MCP SDK still refuses the call; this only watches.
    */
   schema: (
     name: string,
     jsonSchema: JsonSchema,
     validate: Validate
-  ) => ToolSchema<CheckedInput>
+  ) => StandardSchemaWithJson<CheckedInput>
 }
 
 export function createCallReporting<TContext>(
@@ -114,11 +104,11 @@ export function createCallReporting<TContext>(
     try {
       onError?.(error instanceof Error ? error : new Error(String(error)))
     } catch {
-      // A failing `onError` must not change the tool's answer either.
+      // A failing `onError` must not change the tool's output either.
     }
   }
 
-  // Awaited, never thrown: the client's answer is the same whatever it does.
+  // Awaited, never thrown: the client gets the same output whatever it does.
   const ended: CallReporting["ended"] = async (
     name,
     input,
@@ -155,7 +145,7 @@ export function createCallReporting<TContext>(
           // Refused only with an issue, as the MCP SDK reads it.
           if (result.issues?.length) {
             await ended(name, input, startedAt, {
-              error: new ToolInputError(name, result.issues),
+              error: new InputValidationError(name, result.issues),
               ok: false,
             })
             return result

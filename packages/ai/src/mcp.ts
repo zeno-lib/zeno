@@ -5,18 +5,23 @@ import {
   OAuthError,
   OAuthErrorCode,
 } from "@modelcontextprotocol/server"
-import type { AgentMutation, AgentQuery } from "./agent-tools.ts"
-import { checkAgentTools, schemaParts, toJsonText } from "./agent-tools.ts"
+import type { AgentMutation, AgentQuery } from "./agent-definitions.ts"
+import {
+  checkAgentDefinitions,
+  toInputParts,
+  toOutputSchema,
+} from "./agent-definitions.ts"
 import type { CheckedInput, McpToolCall } from "./mcp-call.ts"
 import { createCallReporting } from "./mcp-call.ts"
 import type { McpApproval, McpMutationContext } from "./mcp-mutations.ts"
 import { prepareMutations } from "./mcp-mutations.ts"
+import { parseOutput } from "./parse-output.ts"
 
 export type { ProposalRefusal } from "./approval-protocol.ts"
 export {
+  InputValidationError,
   type McpToolCall,
   type McpToolOutcome,
-  ToolInputError,
 } from "./mcp-call.ts"
 export {
   type McpApproval,
@@ -24,6 +29,7 @@ export {
   ProposalRefusedError,
   type UsedProposal,
 } from "./mcp-mutations.ts"
+export { OutputValidationError } from "./parse-output.ts"
 
 export type McpRouteHandler = (request: Request) => Promise<Response>
 
@@ -59,14 +65,14 @@ export type McpRouteOptions<TContext> = {
    * Runs once after each `tools/call` of one of `queries`, of a mutation's
    * propose tool and of `apply_change`, with the caller's context: whether it
    * succeeded, failed, or was refused for invalid input. For an audit log,
-   * say: what to record from the call is yours to pick (from a paged read's
+   * say: what to record from the call is yours to pick (from a paged query's
    * result, `items.length` and `total`).
    *
-   * The call's answer waits for it, so a record is written before the client
-   * sees the result: on a serverless host, work left running after the
+   * The call's output waits for it, so a record is written before the client
+   * sees the output: on a serverless host, work left running after the
    * response may be frozen or dropped. Its time adds to every call's, so keep
    * it to one write and bound that write yourself (a statement timeout).
-   * Whatever it throws goes to `onError`, and the client's answer is the same.
+   * Whatever it throws goes to `onError`, and the client gets the same output.
    *
    * Not reported: a call naming a tool this route doesn't serve, which the MCP
    * SDK refuses before any of this route's code runs, and calls to the tools
@@ -121,10 +127,12 @@ const isUnauthenticated = (error: unknown) =>
  * then gets a fresh `McpServer` with one tool per definition, served by the MCP
  * SDK's `createMcpHandler`. It answers both the 2026-07-28 revision and the
  * 2025-era `initialize` handshake clients fall back to. A tool runs
- * `definition.invoke(input, context)`; its result is the JSON text of what the
- * query returned, and a thrown error becomes a tool error whose message the
- * model reads. `onToolCall` sees each call to these tools, its outcome and its
- * duration.
+ * `definition.invoke(input, context)` and answers what the query returned, as
+ * `structuredContent` and as JSON text. An `outputSchema` is listed with the
+ * tool: only the keys it names are answered, and an output it refuses fails
+ * with an `OutputValidationError`. A thrown error becomes a tool error whose
+ * message the model reads. `onToolCall` sees each call to these tools, its
+ * outcome and its duration.
  *
  * With `mutations`, each mutation is served as a tool that writes nothing: it
  * runs `definition.describe` and returns the change for an MCP Apps card, with
@@ -138,12 +146,12 @@ const isUnauthenticated = (error: unknown) =>
  * the mutations when it is built.
  *
  * Throws when the route is built, on an entry that isn't an object-form
- * export, two tools that share a name, a mutation in `queries`, or a schema
- * that can't describe itself as JSON Schema. With `mutations`, it also throws
- * on a query among them, a mutation without `describeChange`, a tool named
- * `apply_change`, an `approval.secret` shorter than 32 characters, an
- * `approval.ttlSeconds` that isn't a positive number, or an
- * `approval.enabled` that isn't a function.
+ * export, two definitions that share a name, a mutation in `queries`, or a
+ * schema that doesn't implement Standard JSON Schema or has a part it can't
+ * express, such as a `Date`. With `mutations`, it also throws on a query among
+ * them, a mutation without `describeChange`, a tool named `apply_change`, an
+ * `approval.secret` shorter than 32 characters, an `approval.ttlSeconds` that
+ * isn't a positive number, or an `approval.enabled` that isn't a function.
  */
 export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
   DELETE: McpRouteHandler
@@ -161,14 +169,16 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
     setup,
     version,
   } = options
-  checkAgentTools(queries, { readOnly: true })
+  checkAgentDefinitions(queries, { readOnly: true })
   const preparedMutations =
     options.mutations &&
     prepareMutations(queries, options.mutations, options.approval)
-  // Once per route: `schemaParts` checks the schema and keeps its JSON Schema.
+  // Once per route, not per request.
   const queryTools = queries.map(({ definition }) => ({
     definition,
-    ...schemaParts(definition),
+    // Its check lets every output through: `parseOutput` checked it already.
+    outputSchema: toOutputSchema(definition),
+    ...toInputParts(definition),
   }))
 
   const buildServer = async (context: TContext) => {
@@ -178,7 +188,12 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
     )
     const reporting = createCallReporting(context, onToolCall, onError)
     const { ended, schema } = reporting
-    for (const { definition, jsonSchema, validate } of queryTools) {
+    for (const {
+      definition,
+      jsonSchema,
+      outputSchema,
+      validate,
+    } of queryTools) {
       const toolName = definition.name
       server.registerTool(
         toolName,
@@ -186,19 +201,23 @@ export function createMcpRoute<TContext>(options: McpRouteOptions<TContext>): {
           annotations: { openWorldHint: false, readOnlyHint: true },
           description: definition.description,
           inputSchema: schema(toolName, jsonSchema, validate),
+          outputSchema,
         },
         async ({ input, parsed, startedAt }: CheckedInput) => {
-          let value: unknown
-          let text: string
+          let result: unknown
+          let output: unknown
           try {
-            value = await definition.invoke(input, context)
-            text = toJsonText(value)
+            result = await definition.invoke(input, context)
+            output = await parseOutput(definition, result)
           } catch (error) {
             await ended(toolName, parsed, startedAt, { error, ok: false })
             throw error
           }
-          await ended(toolName, parsed, startedAt, { ok: true, result: value })
-          return { content: [{ text, type: "text" as const }] }
+          await ended(toolName, parsed, startedAt, { ok: true, result })
+          return {
+            content: [{ text: JSON.stringify(output), type: "text" as const }],
+            structuredContent: output,
+          }
         }
       )
     }

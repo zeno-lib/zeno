@@ -1,10 +1,12 @@
+import type { ZodObject, ZodType } from "zod"
 import type { FormMutationResult, SchemaIssue } from "./form-mutation-result.ts"
 import {
   FieldValidationError,
   toFormMutationError,
 } from "./form-mutation-result.ts"
+import { pagedOutputSchemaOf, withPageSchema } from "./page-schemas.ts"
 import type { Page, PageInput, PageLimits, PageOptions } from "./pages.ts"
-import { describePage, toPageLimits, withPageSchema } from "./pages.ts"
+import { describePage, toPageLimits } from "./pages.ts"
 
 /**
  * The slice of a schema `defineQuery` and `defineMutation` need: a throwing
@@ -12,14 +14,46 @@ import { describePage, toPageLimits, withPageSchema } from "./pages.ts"
  * input type from. Zod 4 schemas satisfy it as they are; so does anything else
  * that implements Standard Schema and exposes `parse`.
  */
-export interface DefinitionSchema<TInput, TOutput> {
+export interface DefinitionSchema<TInput, TParsedInput> {
   readonly "~standard": {
     readonly types?:
-      | { readonly input: TInput; readonly output: TOutput }
+      | { readonly input: TInput; readonly output: TParsedInput }
       | undefined
   }
-  parse: (input: unknown) => TOutput
+  parse: (input: unknown) => TParsedInput
 }
+
+/**
+ * The Zod schema of what a query answers a model, as JSON: `z.iso.datetime()`
+ * where `run` returns a `Date`. The AI tools check each output against it.
+ */
+export type OutputSchema = ZodType
+
+/**
+ * The JSON `run`'s result must make: what `TOutputSchema` takes. `unknown` for
+ * a schema typed only by its output, such as `z.ZodType<Post>`.
+ */
+type OutputSchemaInput<TOutputSchema> = TOutputSchema extends {
+  readonly _zod: { readonly input: unknown }
+}
+  ? TOutputSchema["_zod"]["input"]
+  : unknown
+
+/**
+ * What `run` may resolve to where its `outputSchema` takes `TJson`: a value
+ * whose JSON is `TJson`, or `undefined` where JSON sends `null`.
+ */
+export type RunResultFor<TJson> =
+  SerializesTo<TJson> | (null extends TJson ? undefined : never)
+
+/** The values whose JSON is `TJson`, such as a `Date` for a string. */
+type SerializesTo<TJson> = unknown extends TJson
+  ? unknown
+  : TJson extends string
+    ? TJson | { toJSON: () => TJson }
+    : TJson extends readonly (infer TItem)[]
+      ? readonly SerializesTo<TItem>[]
+      : { [TKey in keyof TJson]: SerializesTo<TJson[TKey]> }
 
 /**
  * What a request context must carry for `defineQuery`, `defineMutation` and
@@ -34,13 +68,25 @@ export interface DefinitionContext<TDb> {
  */
 export type DefinitionHandler<
   TContext extends DefinitionContext<unknown>,
-  TOutput,
+  TParsedInput,
   TResult,
 > = (
   db: TContext["db"],
-  input: TOutput,
+  input: TParsedInput,
   context: TContext
 ) => TResult | Promise<TResult>
+
+/**
+ * A query's `run`, as a conditional on `TResult`, so TypeScript fills in the
+ * inferred `outputSchema` and a literal such as `"open"` doesn't widen.
+ */
+type QueryRun<
+  TContext extends DefinitionContext<unknown>,
+  TParsedInput,
+  TResult,
+> = [TResult] extends [unknown]
+  ? DefinitionHandler<TContext, TParsedInput, TResult>
+  : never
 
 /**
  * What `defineQuery` and `defineMutation` resolve to: the handler's result,
@@ -76,10 +122,10 @@ export interface ChangeDescription {
  */
 export type DescribeChange<
   TContext extends DefinitionContext<unknown>,
-  TOutput,
+  TParsedInput,
 > = (
   db: TContext["db"],
-  input: TOutput,
+  input: TParsedInput,
   context: TContext
 ) => ChangeDescription | Promise<ChangeDescription>
 
@@ -93,10 +139,10 @@ export type DescribeChange<
  */
 export type AllowMutation<
   TContext extends DefinitionContext<unknown>,
-  TOutput,
+  TParsedInput,
 > = (
   db: TContext["db"],
-  input: TOutput,
+  input: TParsedInput,
   context: TContext
 ) => boolean | Promise<boolean>
 
@@ -106,11 +152,11 @@ export type AllowMutation<
  */
 export interface GuardedMutationHandler<
   TContext extends DefinitionContext<unknown>,
-  TOutput,
+  TParsedInput,
   TResult,
 > {
-  allow: AllowMutation<TContext, TOutput>
-  run: DefinitionHandler<TContext, TOutput, TResult>
+  allow: AllowMutation<TContext, TParsedInput>
+  run: DefinitionHandler<TContext, TParsedInput, TResult>
 }
 
 /**
@@ -126,10 +172,10 @@ export class MutationNotAllowedError extends Error {
 
 async function assertAllowed<
   TContext extends DefinitionContext<unknown>,
-  TOutput,
+  TParsedInput,
 >(
-  allow: AllowMutation<TContext, TOutput> | undefined,
-  input: TOutput,
+  allow: AllowMutation<TContext, TParsedInput> | undefined,
+  input: TParsedInput,
   context: TContext
 ) {
   if (allow && !(await allow(context.db, input, context))) {
@@ -140,63 +186,73 @@ async function assertAllowed<
 /**
  * The object form of `defineQuery`: the positional pair, plus the `name` and
  * `description` a tool list shows a model. The name is the tool's: 1 to 64
- * letters, digits, `_` or `-`.
+ * letters, digits, `_` or `-`. `outputSchema`, optional, is what the query
+ * answers, and `run` must resolve to what it takes.
  */
 export interface QueryOptions<
   TContext extends DefinitionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
+  TOutputSchema = OutputSchema,
 > {
   description: string
   name: string
-  run: DefinitionHandler<TContext, TOutput, TResult>
-  schema: DefinitionSchema<TInput, TOutput>
+  outputSchema?: TOutputSchema
+  run: QueryRun<TContext, TParsedInput, TResult>
+  schema: DefinitionSchema<TInput, TParsedInput>
 }
 
 /**
- * The object form of `defineQuery` for a paged read: `paged` adds `limit` and
- * `offset` to `schema`, which must be an object schema without them, and `run`
- * receives both with the rest of the input and resolves to a `Page`.
- * `paged: true` takes the default bounds.
+ * The object form of `defineQuery` for a paged query: `paged` adds `limit` and
+ * `offset` to `schema`, and `outputSchema` describes one item.
  */
 export interface PagedQueryOptions<
   TContext extends DefinitionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult extends Page<unknown>,
-> extends Omit<QueryOptions<TContext, TInput, TOutput, TResult>, "run"> {
+  TOutputSchema = OutputSchema,
+> extends Omit<
+    QueryOptions<TContext, TInput, TParsedInput, TResult, TOutputSchema>,
+    "outputSchema" | "run"
+  > {
+  outputSchema?: TOutputSchema
   paged: true | PageOptions
-  run: DefinitionHandler<TContext, TOutput & PageInput, TResult>
+  run: QueryRun<TContext, TParsedInput & PageInput, TResult>
+  schema: DefinitionSchema<TInput, TParsedInput> & ZodObject
 }
 
 /**
- * The object form of `defineMutation`: a query's fields, plus `describeChange`
- * and `allow`.
+ * The object form of `defineMutation`, which may take a `describeChange` and an
+ * `allow` check.
  */
 export interface MutationOptions<
   TContext extends DefinitionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends QueryOptions<TContext, TInput, TOutput, TResult> {
-  allow?: AllowMutation<TContext, TOutput>
-  describeChange?: DescribeChange<TContext, TOutput>
+> extends Omit<
+    QueryOptions<TContext, TInput, TParsedInput, TResult>,
+    "outputSchema"
+  > {
+  allow?: AllowMutation<TContext, TParsedInput>
+  describeChange?: DescribeChange<TContext, TParsedInput>
 }
 
 /** The object form of `defineFormMutation`, with its validating schema. */
 export interface FormMutationOptions<
   TContext extends DefinitionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
 > {
-  allow?: AllowMutation<TContext, TOutput>
-  describeChange?: DescribeChange<TContext, TOutput>
+  allow?: AllowMutation<TContext, TParsedInput>
+  describeChange?: DescribeChange<TContext, TParsedInput>
   description: string
   name: string
-  run: DefinitionHandler<TContext, TOutput, TResult>
-  schema: FormMutationSchema<TInput, TOutput>
+  run: DefinitionHandler<TContext, TParsedInput, TResult>
+  schema: FormMutationSchema<TInput, TParsedInput>
 }
 
 /**
@@ -210,16 +266,20 @@ export interface FormMutationOptions<
 export interface QueryDefinition<
   TContext extends DefinitionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends QueryOptions<TContext, TInput, TOutput, TResult> {
+> extends QueryOptions<TContext, TInput, TParsedInput, TResult> {
   invoke: (
     input: unknown,
     context: TContext
   ) => Promise<DefinitionValue<TResult>>
   readonly kind: "query"
   /**
-   * The bounds of `limit` and `offset` on a paged read, which its schema
+   * The schema of what the query answers; on a paged query, of the whole page.
+   */
+  readonly outputSchema?: OutputSchema
+  /**
+   * The bounds of `limit` and `offset` on a paged query, which its schema
    * already checks; absent on any other.
    */
   readonly paged?: PageLimits
@@ -236,9 +296,9 @@ export interface QueryDefinition<
 export interface MutationDefinition<
   TContext extends DefinitionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends MutationOptions<TContext, TInput, TOutput, TResult> {
+> extends MutationOptions<TContext, TInput, TParsedInput, TResult> {
   describe: (
     input: unknown,
     context: TContext
@@ -260,9 +320,9 @@ export interface MutationDefinition<
 export interface FormMutationDefinition<
   TContext extends DefinitionContext<unknown>,
   TInput,
-  TOutput,
+  TParsedInput,
   TResult,
-> extends FormMutationOptions<TContext, TInput, TOutput, TResult> {
+> extends FormMutationOptions<TContext, TInput, TParsedInput, TResult> {
   describe: (
     input: unknown,
     context: TContext
@@ -312,46 +372,58 @@ export type Described<TDefinition extends { describeChange?: unknown }> =
  * `defineMutation(schema, { allow, run })`.
  */
 export interface DefineMutation<TContext extends DefinitionContext<unknown>> {
-  <TInput, TOutput, TResult>(
-    schema: DefinitionSchema<TInput, TOutput>,
+  <TInput, TParsedInput, TResult>(
+    schema: DefinitionSchema<TInput, TParsedInput>,
     handler:
-      | DefinitionHandler<TContext, TOutput, TResult>
-      | GuardedMutationHandler<TContext, TOutput, TResult>
+      | DefinitionHandler<TContext, TParsedInput, TResult>
+      | GuardedMutationHandler<TContext, TParsedInput, TResult>
   ): (input: TInput) => Promise<DefinitionValue<TResult>>
-  <TInput, TOutput, TResult>(
-    options: MutationOptions<TContext, TInput, TOutput, TResult> & {
-      describeChange: DescribeChange<TContext, TOutput>
+  <TInput, TParsedInput, TResult>(
+    options: MutationOptions<TContext, TInput, TParsedInput, TResult> & {
+      describeChange: DescribeChange<TContext, TParsedInput>
     }
   ): Defined<
     (input: TInput) => Promise<DefinitionValue<TResult>>,
-    Described<MutationDefinition<TContext, TInput, TOutput, TResult>>
+    Described<MutationDefinition<TContext, TInput, TParsedInput, TResult>>
   >
-  <TInput, TOutput, TResult>(
-    options: MutationOptions<TContext, TInput, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    options: MutationOptions<TContext, TInput, TParsedInput, TResult>
   ): Defined<
     (input: TInput) => Promise<DefinitionValue<TResult>>,
-    MutationDefinition<TContext, TInput, TOutput, TResult>
+    MutationDefinition<TContext, TInput, TParsedInput, TResult>
   >
 }
 
 /**
  * The builder for a query. Its positional form works as `defineMutation`'s;
  * the object form, `defineQuery({ name, description, schema, run })`, marks it
- * read-only.
+ * read-only. With an `outputSchema`, `run` must resolve to what it takes
+ * (`RunResultFor`).
  */
 export interface DefineQuery<TContext extends DefinitionContext<unknown>> {
-  <TInput, TOutput, TResult>(
-    schema: DefinitionSchema<TInput, TOutput>,
-    handler: DefinitionHandler<TContext, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    schema: DefinitionSchema<TInput, TParsedInput>,
+    handler: DefinitionHandler<TContext, TParsedInput, TResult>
   ): (input: TInput) => Promise<DefinitionValue<TResult>>
-  <TInput, TOutput, TResult extends Page<unknown>>(
-    options: PagedQueryOptions<TContext, TInput, TOutput, TResult>
+  <
+    TInput,
+    TParsedInput,
+    TResult extends Page<RunResultFor<OutputSchemaInput<TOutputSchema>>>,
+    TOutputSchema extends OutputSchema = OutputSchema,
+  >(
+    options: PagedQueryOptions<
+      TContext,
+      TInput,
+      TParsedInput,
+      TResult,
+      TOutputSchema
+    >
   ): Defined<
     (input: TInput & Partial<PageInput>) => Promise<DefinitionValue<TResult>>,
     QueryDefinition<
       TContext,
       TInput & Partial<PageInput>,
-      TOutput & PageInput,
+      TParsedInput & PageInput,
       TResult
     > & { readonly paged: PageLimits }
   >
@@ -359,13 +431,24 @@ export interface DefineQuery<TContext extends DefinitionContext<unknown>> {
   // overloads picks this one for `paged: BOUNDS` with `BOUNDS` declared
   // `as const`, which lacks `PageOptions`' other keys, and `run` loses
   // `limit` and `offset`.
-  <TInput, TOutput, TResult>(
-    options: QueryOptions<TContext, TInput, TOutput, TResult> & {
+  <
+    TInput,
+    TParsedInput,
+    TResult extends RunResultFor<OutputSchemaInput<TOutputSchema>>,
+    TOutputSchema extends OutputSchema = OutputSchema,
+  >(
+    options: QueryOptions<
+      TContext,
+      TInput,
+      TParsedInput,
+      TResult,
+      TOutputSchema
+    > & {
       readonly paged?: undefined
     }
   ): Defined<
     (input: TInput) => Promise<DefinitionValue<TResult>>,
-    QueryDefinition<TContext, TInput, TOutput, TResult>
+    QueryDefinition<TContext, TInput, TParsedInput, TResult>
   >
 }
 
@@ -392,12 +475,12 @@ function withDefinition<TFunction extends object, TDefinition>(
 // the export and `invoke` follow.
 function createRunner<
   TContext extends DefinitionContext<unknown>,
-  TOutput,
+  TParsedInput,
   TResult,
 >(
-  schema: DefinitionSchema<unknown, TOutput>,
-  handler: DefinitionHandler<TContext, TOutput, TResult>,
-  allow?: AllowMutation<TContext, TOutput>
+  schema: DefinitionSchema<unknown, TParsedInput>,
+  handler: DefinitionHandler<TContext, TParsedInput, TResult>,
+  allow?: AllowMutation<TContext, TParsedInput>
 ) {
   return async (
     input: unknown,
@@ -412,107 +495,80 @@ function createRunner<
   }
 }
 
-type DefinitionKind = "mutation" | "formMutation" | "query"
-
 type AnySchema = DefinitionSchema<unknown, unknown> &
   FormMutationSchema<unknown, unknown>
 
 type AnyOptions<TContext extends DefinitionContext<unknown>> = Omit<
   MutationOptions<TContext, unknown, unknown, unknown>,
   "schema"
-> & { paged?: true | PageOptions; schema: AnySchema }
-
-// What sets the builders apart: how they parse and how they run.
-const PARSERS = {
-  formMutation: async (schema: AnySchema, input: unknown) => {
-    const parsed = await schema["~standard"].validate(input)
-    if (parsed.issues) {
-      const { fieldErrors, formErrors } = toFormMutationError(parsed.issues)
-      throw new FieldValidationError(fieldErrors, { formErrors })
-    }
-    return parsed.value
-  },
-  mutation: (schema: AnySchema, input: unknown) => schema.parse(input),
-  query: (schema: AnySchema, input: unknown) => schema.parse(input),
+> & {
+  outputSchema?: OutputSchema
+  paged?: true | PageOptions
+  schema: AnySchema
 }
 
-const RUNNERS = {
-  formMutation: createFormRunner,
-  mutation: createRunner,
-  query: createRunner,
+type AnyHandler<TContext extends DefinitionContext<unknown>> =
+  DefinitionHandler<TContext, unknown, unknown>
+
+type AnyGuardedHandler<TContext extends DefinitionContext<unknown>> =
+  GuardedMutationHandler<TContext, unknown, unknown>
+
+// How a definition runs a call: parse, resolve the context, check any `allow`,
+// then run.
+type Runner<TContext extends DefinitionContext<unknown>> = (
+  input: unknown,
+  getContext: () => TContext | Promise<TContext>
+) => Promise<unknown>
+
+// A query's options as the definition keeps them. A paged one's schema,
+// description and outputSchema gain the page.
+function prepareQueryOptions<TContext extends DefinitionContext<unknown>>({
+  outputSchema,
+  paged: pagedOption,
+  ...options
+}: AnyOptions<TContext>) {
+  const paged = pagedOption ? toPageLimits(pagedOption) : undefined
+  if (!paged) {
+    return { options, outputSchema, paged }
+  }
+  const pagedOutputSchema = outputSchema && pagedOutputSchemaOf(outputSchema)
+  return {
+    options: {
+      ...options,
+      description: `${options.description} ${describePage(paged)}`,
+      schema: withPageSchema(options.name, options.schema, paged) as AnySchema,
+    },
+    outputSchema: pagedOutputSchema,
+    paged,
+  }
 }
 
-function bindDefinition<TContext extends DefinitionContext<unknown>>(
-  getContext: () => Promise<TContext>,
-  kind: DefinitionKind,
+// A mutation's definition, all but its `kind`, given how it runs and how
+// `describe` parses its input. `describe` checks `allow`, then reads, on the
+// context `toReadOnlyContext` gives.
+function toMutationDefinition<TContext extends DefinitionContext<unknown>>(
+  options: AnyOptions<TContext>,
+  runner: Runner<TContext>,
+  parse: (input: unknown) => unknown,
   toReadOnlyContext: (context: TContext) => TContext
 ) {
-  const createRun = RUNNERS[kind] as (
-    schema: AnySchema,
-    handler: DefinitionHandler<TContext, unknown, unknown>,
-    allow?: AllowMutation<TContext, unknown>
-  ) => (
-    input: unknown,
-    getContext: () => TContext | Promise<TContext>
-  ) => Promise<unknown>
-  const parse = PARSERS[kind]
-
-  return (
-    schemaOrOptions: AnySchema | AnyOptions<TContext>,
-    handler?:
-      | DefinitionHandler<TContext, unknown, unknown>
-      | GuardedMutationHandler<TContext, unknown, unknown>
-  ) => {
-    if (handler) {
-      const schema = schemaOrOptions as AnySchema
-      const run =
-        typeof handler === "function"
-          ? createRun(schema, handler)
-          : createRun(schema, handler.run, handler.allow)
-      return (input: unknown) => run(input, getContext)
-    }
-
-    const {
-      allow,
-      paged: pagedOption,
-      ...options
-    } = schemaOrOptions as AnyOptions<TContext>
-    const paged =
-      kind === "query" && pagedOption ? toPageLimits(pagedOption) : undefined
-    if (paged) {
-      options.schema = withPageSchema(options.schema, paged) as AnySchema
-      options.description = `${options.description} ${describePage(paged)}`
-    }
-    const run = createRun(options.schema, options.run, allow)
-    const prepare =
-      kind === "query" ? toReadOnlyContext : (context: TContext) => context
-    const describeChange = kind === "query" ? undefined : options.describeChange
-    const describe = async (input: unknown, context: TContext) => {
-      const parsed = await parse(options.schema, input)
+  const { allow, describeChange } = options
+  return {
+    ...(describeChange ? { describeChange } : {}),
+    describe: async (input: unknown, context: TContext) => {
+      const parsed = await parse(input)
       const readOnlyContext = toReadOnlyContext(context)
       await assertAllowed(allow, parsed, readOnlyContext)
       return describeChange
         ? describeChange(readOnlyContext.db, parsed, readOnlyContext)
         : null
-    }
-
-    return withDefinition(
-      async (input: unknown) =>
-        run(input, async () => prepare(await getContext())),
-      {
-        ...(describeChange ? { describeChange } : {}),
-        ...(kind === "query" ? {} : { describe }),
-        description: options.description,
-        invoke: (input: unknown, context: TContext) =>
-          run(input, () => prepare(context)),
-        kind,
-        name: options.name,
-        ...(paged ? { paged } : {}),
-        readOnly: kind === "query",
-        run: options.run,
-        schema: options.schema,
-      }
-    )
+    },
+    description: options.description,
+    invoke: (input: unknown, context: TContext) => runner(input, () => context),
+    name: options.name,
+    readOnly: false,
+    run: options.run,
+    schema: options.schema,
   }
 }
 
@@ -532,11 +588,30 @@ export function createDefineMutation<
   getContext: () => Promise<TContext>,
   toReadOnlyContext: (context: TContext) => TContext
 ): DefineMutation<TContext> {
-  return bindDefinition(
-    getContext,
-    "mutation",
-    toReadOnlyContext
-  ) as DefineMutation<TContext>
+  return ((
+    schemaOrOptions: AnySchema | AnyOptions<TContext>,
+    handler?: AnyHandler<TContext> | AnyGuardedHandler<TContext>
+  ) => {
+    if (handler) {
+      const schema = schemaOrOptions as AnySchema
+      const runner =
+        typeof handler === "function"
+          ? createRunner(schema, handler)
+          : createRunner(schema, handler.run, handler.allow)
+      return (input: unknown) => runner(input, getContext)
+    }
+    const options = schemaOrOptions as AnyOptions<TContext>
+    const runner = createRunner(options.schema, options.run, options.allow)
+    return withDefinition((input: unknown) => runner(input, getContext), {
+      ...toMutationDefinition(
+        options,
+        runner,
+        (input) => options.schema.parse(input),
+        toReadOnlyContext
+      ),
+      kind: "mutation",
+    })
+  }) as DefineMutation<TContext>
 }
 
 /**
@@ -547,11 +622,35 @@ export function createDefineQuery<TContext extends DefinitionContext<unknown>>(
   getContext: () => Promise<TContext>,
   toReadOnlyContext: (context: TContext) => TContext
 ): DefineQuery<TContext> {
-  return bindDefinition(
-    getContext,
-    "query",
-    toReadOnlyContext
-  ) as DefineQuery<TContext>
+  return ((
+    schemaOrOptions: AnySchema | AnyOptions<TContext>,
+    handler?: AnyHandler<TContext>
+  ) => {
+    if (handler) {
+      const runner = createRunner(schemaOrOptions as AnySchema, handler)
+      return (input: unknown) => runner(input, getContext)
+    }
+    const { options, outputSchema, paged } = prepareQueryOptions(
+      schemaOrOptions as AnyOptions<TContext>
+    )
+    const runner = createRunner(options.schema, options.run)
+    return withDefinition(
+      (input: unknown) =>
+        runner(input, async () => toReadOnlyContext(await getContext())),
+      {
+        description: options.description,
+        invoke: (input: unknown, context: TContext) =>
+          runner(input, () => toReadOnlyContext(context)),
+        kind: "query",
+        name: options.name,
+        ...(outputSchema ? { outputSchema } : {}),
+        ...(paged ? { paged } : {}),
+        readOnly: true,
+        run: options.run,
+        schema: options.schema,
+      }
+    )
+  }) as DefineQuery<TContext>
 }
 
 /**
@@ -559,21 +658,21 @@ export function createDefineQuery<TContext extends DefinitionContext<unknown>>(
  * reports failures as issues with paths instead of throwing. Zod 4 schemas
  * satisfy it as they are.
  */
-export interface FormMutationSchema<TInput, TOutput> {
+export interface FormMutationSchema<TInput, TParsedInput> {
   readonly "~standard": {
     readonly types?:
-      | { readonly input: TInput; readonly output: TOutput }
+      | { readonly input: TInput; readonly output: TParsedInput }
       | undefined
     readonly validate: (
       value: unknown
     ) =>
-      | FormMutationSchemaResult<TOutput>
-      | Promise<FormMutationSchemaResult<TOutput>>
+      | FormMutationSchemaResult<TParsedInput>
+      | Promise<FormMutationSchemaResult<TParsedInput>>
   }
 }
 
-type FormMutationSchemaResult<TOutput> =
-  | { readonly value: TOutput; readonly issues?: undefined }
+type FormMutationSchemaResult<TParsedInput> =
+  | { readonly value: TParsedInput; readonly issues?: undefined }
   | { readonly issues: readonly SchemaIssue[] }
 
 /**
@@ -586,25 +685,25 @@ type FormMutationSchemaResult<TOutput> =
 export interface DefineFormMutation<
   TContext extends DefinitionContext<unknown>,
 > {
-  <TInput, TOutput, TResult>(
-    schema: FormMutationSchema<TInput, TOutput>,
+  <TInput, TParsedInput, TResult>(
+    schema: FormMutationSchema<TInput, TParsedInput>,
     handler:
-      | DefinitionHandler<TContext, TOutput, TResult>
-      | GuardedMutationHandler<TContext, TOutput, TResult>
+      | DefinitionHandler<TContext, TParsedInput, TResult>
+      | GuardedMutationHandler<TContext, TParsedInput, TResult>
   ): (input: TInput) => Promise<FormMutationResult<Awaited<TResult>>>
-  <TInput, TOutput, TResult>(
-    options: FormMutationOptions<TContext, TInput, TOutput, TResult> & {
-      describeChange: DescribeChange<TContext, TOutput>
+  <TInput, TParsedInput, TResult>(
+    options: FormMutationOptions<TContext, TInput, TParsedInput, TResult> & {
+      describeChange: DescribeChange<TContext, TParsedInput>
     }
   ): Defined<
     (input: TInput) => Promise<FormMutationResult<Awaited<TResult>>>,
-    Described<FormMutationDefinition<TContext, TInput, TOutput, TResult>>
+    Described<FormMutationDefinition<TContext, TInput, TParsedInput, TResult>>
   >
-  <TInput, TOutput, TResult>(
-    options: FormMutationOptions<TContext, TInput, TOutput, TResult>
+  <TInput, TParsedInput, TResult>(
+    options: FormMutationOptions<TContext, TInput, TParsedInput, TResult>
   ): Defined<
     (input: TInput) => Promise<FormMutationResult<Awaited<TResult>>>,
-    FormMutationDefinition<TContext, TInput, TOutput, TResult>
+    FormMutationDefinition<TContext, TInput, TParsedInput, TResult>
   >
 }
 
@@ -621,21 +720,51 @@ export function createDefineFormMutation<
   getContext: () => Promise<TContext>,
   toReadOnlyContext: (context: TContext) => TContext
 ): DefineFormMutation<TContext> {
-  return bindDefinition(
-    getContext,
-    "formMutation",
-    toReadOnlyContext
-  ) as DefineFormMutation<TContext>
+  return ((
+    schemaOrOptions: AnySchema | AnyOptions<TContext>,
+    handler?: AnyHandler<TContext> | AnyGuardedHandler<TContext>
+  ) => {
+    if (handler) {
+      const schema = schemaOrOptions as AnySchema
+      const runner =
+        typeof handler === "function"
+          ? createFormRunner(schema, handler)
+          : createFormRunner(schema, handler.run, handler.allow)
+      return (input: unknown) => runner(input, getContext)
+    }
+    const options = schemaOrOptions as AnyOptions<TContext>
+    const runner = createFormRunner(options.schema, options.run, options.allow)
+    return withDefinition((input: unknown) => runner(input, getContext), {
+      ...toMutationDefinition(
+        options,
+        runner,
+        (input) => parseFormInput(options.schema, input),
+        toReadOnlyContext
+      ),
+      kind: "formMutation",
+    })
+  }) as DefineFormMutation<TContext>
+}
+
+// How a form mutation's `describe` parses its input: the schema's issues throw
+// a `FieldValidationError`.
+async function parseFormInput(schema: AnySchema, input: unknown) {
+  const parsed = await schema["~standard"].validate(input)
+  if (parsed.issues) {
+    const { fieldErrors, formErrors } = toFormMutationError(parsed.issues)
+    throw new FieldValidationError(fieldErrors, { formErrors })
+  }
+  return parsed.value
 }
 
 function createFormRunner<
   TContext extends DefinitionContext<unknown>,
-  TOutput,
+  TParsedInput,
   TResult,
 >(
-  schema: FormMutationSchema<unknown, TOutput>,
-  handler: DefinitionHandler<TContext, TOutput, TResult>,
-  allow?: AllowMutation<TContext, TOutput>
+  schema: FormMutationSchema<unknown, TParsedInput>,
+  handler: DefinitionHandler<TContext, TParsedInput, TResult>,
+  allow?: AllowMutation<TContext, TParsedInput>
 ) {
   return async (
     input: unknown,

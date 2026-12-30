@@ -4,13 +4,17 @@ import {
 } from "@modelcontextprotocol/client"
 import { SessionRevokedError } from "@zeno-lib/db/next"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { AgentMutation } from "./agent-tools.ts"
+import { z } from "zod"
+import type { AgentMutation } from "./agent-definitions.ts"
 import { CARD_URI, PROPOSAL_META_KEY } from "./approval-protocol.ts"
 import {
   getBearerContext,
   getCheckedPostQuery,
   getHiddenPostQuery,
+  getNullablePostQuery,
   getPostQuery,
+  getPublishedOnQuery,
+  getViewsQuery,
   listPostsQuery,
   received,
   renamePostMutation,
@@ -18,7 +22,12 @@ import {
   titles,
 } from "./fixtures.test-utils.ts"
 import type { McpApproval, McpToolCall, UsedProposal } from "./mcp.ts"
-import { createMcpRoute, ProposalRefusedError, ToolInputError } from "./mcp.ts"
+import {
+  createMcpRoute,
+  InputValidationError,
+  OutputValidationError,
+  ProposalRefusedError,
+} from "./mcp.ts"
 
 const METADATA_URL =
   "https://app.example.com/.well-known/oauth-protected-resource/mcp"
@@ -95,6 +104,8 @@ describe("createMcpRoute", () => {
     expect(result.content).toEqual([
       { text: '{"id":7,"title":"Draft"}', type: "text" },
     ])
+    // A query without an outputSchema still answers structured content.
+    expect(result.structuredContent).toEqual({ id: 7, title: "Draft" })
     expect(received).toEqual([{ id: 7 }])
   })
 
@@ -119,6 +130,178 @@ describe("createMcpRoute", () => {
       name: "list_posts",
     })
     expect(received).toMatchObject([{ offset: 0, status: "draft" }])
+  })
+
+  describe("outputSchema", () => {
+    const calls: McpToolCall[] = []
+    const outputSchemaRoute = createMcpRoute({
+      getContext: getBearerContext,
+      name: "example",
+      onToolCall: (call) => {
+        calls.push(call)
+      },
+      queries: [getNullablePostQuery, getPublishedOnQuery, getViewsQuery],
+      resourceMetadataUrl: METADATA_URL,
+      version: "1.0.0",
+    })
+
+    beforeEach(() => {
+      calls.length = 0
+    })
+
+    it("answers only the keys the schema lists, while onToolCall gets the whole result", async () => {
+      const connected = await connect({ pin: "2026-07-28" }, outputSchemaRoute)
+
+      const { tools } = await connected.listTools()
+      const found = await connected.callTool({
+        arguments: { id: 7 },
+        name: "get_nullable_post",
+      })
+
+      expect(tools[0]?.outputSchema).toMatchObject({
+        anyOf: [
+          { properties: { id: {}, title: {} }, type: "object" },
+          { type: "null" },
+        ],
+      })
+      // `body` is not in the schema, so it never reaches the model.
+      expect(found.structuredContent).toEqual({ id: 7, title: "Draft" })
+      expect(found.content).toEqual([
+        { text: '{"id":7,"title":"Draft"}', type: "text" },
+      ])
+      // onToolCall still sees what the query returned.
+      expect(calls[0]).toMatchObject({
+        ok: true,
+        result: { body: "Long text" },
+      })
+    })
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }, null],
+      // The 2025 revision takes only an object: the SDK wraps the tool output.
+      ["the 2025 initialize fallback", "legacy", { result: null }],
+    ] as const)(
+      "answers null for a record the user can't see, over %s",
+      async (_, mode, structuredContent) => {
+        const connected = await connect(mode, outputSchemaRoute)
+
+        const result = await connected.callTool({
+          arguments: { id: 9 },
+          name: "get_nullable_post",
+        })
+
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual(structuredContent)
+        expect(result.content).toEqual([{ text: "null", type: "text" }])
+      }
+    )
+
+    it("fails a call whose output the schema refuses, and reports why", async () => {
+      const connected = await connect({ pin: "2026-07-28" }, outputSchemaRoute)
+
+      const result = await connected.callTool({
+        arguments: {},
+        name: "get_published_on",
+      })
+
+      expect(result).toMatchObject({
+        content: [{ text: expect.stringContaining("publishedOn: ") }],
+        isError: true,
+      })
+      expect(result.structuredContent).toBeUndefined()
+      const [call] = calls
+      expect(call?.ok === false && call.error).toBeInstanceOf(
+        OutputValidationError
+      )
+      expect(call?.ok === false && call.error).toMatchObject({
+        issues: [expect.objectContaining({ path: ["publishedOn"] })],
+      })
+    })
+
+    it("checks an output once, so a schema may turn text into a number", async () => {
+      const connected = await connect({ pin: "2026-07-28" }, outputSchemaRoute)
+
+      const result = await connected.callTool({
+        arguments: {},
+        name: "get_views",
+      })
+
+      // Given the query's own outputSchema, the MCP SDK would refuse the number
+      // its pipe returns.
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({ views: 12 })
+    })
+
+    // A route whose one query has `outputSchema`.
+    const routeWith = (outputSchema: z.ZodType) =>
+      createMcpRoute({
+        getContext: getBearerContext,
+        name: "example",
+        queries: [
+          {
+            definition: {
+              ...getNullablePostQuery.definition,
+              outputSchema,
+            },
+          },
+        ],
+        resourceMetadataUrl: METADATA_URL,
+        version: "1.0.0",
+      })
+
+    it("lists an outputSchema with an id as an object, not a $ref", async () => {
+      const postSchema = z
+        .object({ id: z.number(), title: z.string() })
+        .meta({ id: "Post" })
+      const connected = await connect(
+        { pin: "2026-07-28" },
+        routeWith(postSchema)
+      )
+
+      const { tools } = await connected.listTools()
+      const result = await connected.callTool({
+        arguments: { id: 7 },
+        name: "get_nullable_post",
+      })
+
+      expect(tools[0]?.outputSchema).toMatchObject({
+        properties: { id: { type: "number" }, title: { type: "string" } },
+        type: "object",
+      })
+      expect(tools[0]?.outputSchema).not.toHaveProperty("$ref")
+      expect(result.structuredContent).toEqual({ id: 7, title: "Draft" })
+    })
+
+    it.each([
+      ["2026-07-28", { pin: "2026-07-28" }],
+      ["the 2025 initialize fallback", "legacy"],
+    ] as const)(
+      "answers a client that listed the tools before a deploy added a key to the outputSchema, over %s",
+      async (_, mode) => {
+        const postSchema = z.object({ id: z.number(), title: z.string() })
+        let live = routeWith(postSchema)
+        const connected = await connect(mode, {
+          DELETE: (request) => live.DELETE(request),
+          GET: (request) => live.GET(request),
+          POST: (request) => live.POST(request),
+        })
+        await connected.listTools()
+
+        // The client checks each output against the list it fetched.
+        live = routeWith(postSchema.extend({ body: z.string() }))
+        const result = await connected.callTool({
+          arguments: { id: 7 },
+          name: "get_nullable_post",
+        })
+
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual({
+          body: "Long text",
+          id: 7,
+          title: "Draft",
+        })
+      }
+    )
   })
 
   it("answers a request without a valid token with a 401 that points at the metadata", async () => {
@@ -172,9 +355,26 @@ describe("createMcpRoute", () => {
         resourceMetadataUrl: METADATA_URL,
         version: "1.0.0",
       })
-    ).toThrow(
-      '"rename_post" is a mutation, and this tool list serves queries only'
-    )
+    ).toThrow('"rename_post" is a mutation, and only queries are served here')
+  })
+
+  it("refuses an outputSchema JSON Schema can't express when the route is built", () => {
+    expect(() =>
+      createMcpRoute({
+        getContext: getBearerContext,
+        name: "example",
+        queries: [
+          {
+            definition: {
+              ...getPostQuery.definition,
+              outputSchema: z.object({ since: z.date() }),
+            },
+          },
+        ],
+        resourceMetadataUrl: METADATA_URL,
+        version: "1.0.0",
+      })
+    ).toThrow("Date cannot be represented in JSON Schema")
   })
 
   describe("onToolCall", () => {
@@ -269,10 +469,12 @@ describe("createMcpRoute", () => {
         name: "list_posts",
         ok: false,
       })
-      expect(call?.ok === false && call.error).toBeInstanceOf(ToolInputError)
+      expect(call?.ok === false && call.error).toBeInstanceOf(
+        InputValidationError
+      )
       expect(call?.ok === false && call.error).toMatchObject({
         issues: [expect.objectContaining({ path: ["limit"] })],
-        message: expect.stringContaining("list_posts: limit: "),
+        message: expect.stringContaining("limit: "),
       })
     })
 
@@ -300,7 +502,7 @@ describe("createMcpRoute", () => {
       ["2026-07-28", { pin: "2026-07-28" }],
       ["the 2025 initialize fallback", "legacy"],
     ] as const)(
-      "leaves the answer unchanged when it throws, over %s, and passes the error to onError",
+      "leaves the output unchanged when it throws, over %s, and passes the error to onError",
       async (_, mode) => {
         const failure = new Error("audit log unreachable")
         const connected = await connect(
@@ -663,7 +865,7 @@ describe("createMcpRoute mutations", () => {
     [
       "two mutations with one name, even when approval is undefined",
       () => routeWithoutApproval([retitlePostMutation, retitlePostMutation]),
-      'Two agent tools are named "retitle_post"',
+      'Two agent definitions are named "retitle_post"',
     ],
   ])("refuses %s", (_, build, message) => {
     expect(build).toThrow(message)

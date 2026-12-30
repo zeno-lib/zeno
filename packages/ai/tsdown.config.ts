@@ -17,9 +17,9 @@ export default defineConfig({
   },
   dts: true,
   entry: {
+    "ai-sdk": "src/ai-sdk.ts",
     index: "src/index.ts",
     mcp: "src/mcp.ts",
-    tools: "src/tools.ts",
   },
   plugins: [inlineScript()],
 })

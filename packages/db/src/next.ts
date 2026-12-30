@@ -44,9 +44,11 @@ export type {
   GuardedMutationHandler,
   MutationDefinition,
   MutationOptions,
+  OutputSchema,
   PagedQueryOptions,
   QueryDefinition,
   QueryOptions,
+  RunResultFor,
 } from "./definitions.ts"
 export { MutationNotAllowedError } from "./definitions.ts"
 export {

@@ -274,8 +274,8 @@ describe("allow", () => {
   it("a mutation without allow runs", async () => {
     const run = vi.fn(() => "done")
     const mutation = createDefineMutation(getContext)({
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run,
       schema,
     })
@@ -288,8 +288,8 @@ describe("allow", () => {
     const run = vi.fn()
     const mutation = createDefineMutation(getContext)({
       allow: () => false,
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run,
       schema,
     })
@@ -304,8 +304,8 @@ describe("allow", () => {
     const run = vi.fn()
     const mutation = createDefineFormMutation(getContext)({
       allow: () => false,
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run,
       schema,
     })
@@ -318,8 +318,8 @@ describe("allow", () => {
     const allow = vi.fn(() => true)
     const mutation = createDefineMutation(getContext)({
       allow,
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: () => null,
       schema,
     })
@@ -333,8 +333,8 @@ describe("allow", () => {
     const allow = vi.fn(() => true)
     const mutation = createDefineFormMutation(getContext)({
       allow,
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: vi.fn(),
       schema,
     })
@@ -352,8 +352,8 @@ describe("allow", () => {
     const mutation = createDefineMutation(getContext)({
       allow: () => false,
       describeChange,
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run,
       schema,
     })
@@ -368,6 +368,22 @@ describe("allow", () => {
     expect(describeChange).not.toHaveBeenCalled()
   })
 
+  it("a form mutation's definition.invoke resolves to a form error when allow is false", async () => {
+    const run = vi.fn()
+    const mutation = createDefineFormMutation(getContext)({
+      allow: () => false,
+      description: "Save one row.",
+      name: "save_row",
+      run,
+      schema,
+    })
+
+    await expect(
+      mutation.definition.invoke({ title: "a" }, context)
+    ).resolves.toEqual(refused)
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it("definition.describe hands allow the read-only context", async () => {
     const readOnlyContext = { db: { name: "read-only-db" } }
     const allow = vi.fn(() => true)
@@ -377,8 +393,8 @@ describe("allow", () => {
     )({
       allow,
       describeChange: () => ({ changes: [], entity: "Row" }),
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: vi.fn(),
       schema,
     })
@@ -395,8 +411,8 @@ describe("allow", () => {
   it("definition.describe refuses when allow is false, even without describeChange", async () => {
     const mutation = createDefineMutation(getContext)({
       allow: () => false,
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: vi.fn(),
       schema,
     })
@@ -410,8 +426,8 @@ describe("allow", () => {
     const run = vi.fn()
     const mutation = createDefineMutation(getContext)({
       allow: () => Promise.resolve(false),
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run,
       schema,
     })
@@ -419,6 +435,23 @@ describe("allow", () => {
     await expect(mutation({ title: "a" })).rejects.toBeInstanceOf(
       MutationNotAllowedError
     )
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("a form mutation awaits an async allow, on a call and on definition.describe", async () => {
+    const run = vi.fn()
+    const mutation = createDefineFormMutation(getContext)({
+      allow: () => Promise.resolve(false),
+      description: "Save one row.",
+      name: "save_row",
+      run,
+      schema,
+    })
+
+    await expect(mutation({ title: "a" })).resolves.toEqual(refused)
+    await expect(
+      mutation.definition.describe({ title: "a" }, context)
+    ).rejects.toBeInstanceOf(MutationNotAllowedError)
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -597,8 +630,8 @@ describe("the object form", () => {
   it("marks every mutation as not read-only, so it always needs approval", () => {
     const getContext = () => Promise.resolve(requestContext)
     const options = {
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: () => null,
       schema,
     }
@@ -616,8 +649,8 @@ describe("the object form", () => {
     const getContext = vi.fn(() => Promise.resolve(requestContext))
     const handler = vi.fn(() => undefined)
     const mutation = createDefineMutation(getContext)({
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: handler,
       schema,
     })
@@ -635,8 +668,8 @@ describe("the object form", () => {
     const mutation = createDefineMutation(() =>
       Promise.resolve(requestContext)
     )({
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: handler,
       schema,
     })
@@ -651,8 +684,8 @@ describe("the object form", () => {
     const mutation = createDefineFormMutation(() =>
       Promise.resolve(requestContext)
     )({
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: () => {
         throw new FieldValidationError({ id: "Taken" })
       },
@@ -692,6 +725,22 @@ describe("the object form", () => {
     ).resolves.toBe("request-db:3")
   })
 
+  it("a query's export answers what run returned, not what outputSchema lists", async () => {
+    const row = { createdAt: new Date(0), note: "not listed", title: "a" }
+    const query = createDefineQuery(() => Promise.resolve(requestContext))({
+      description: "Read one row.",
+      name: "get_row",
+      outputSchema: z.object({
+        createdAt: z.iso.datetime(),
+        title: z.string(),
+      }),
+      run: () => row,
+      schema,
+    })
+
+    await expect(query({ id: 1 })).resolves.toEqual(row)
+  })
+
   it("describe parses the input, then reads the change on the read-only context", async () => {
     const describeChange = vi.fn((db: string, input: { id: number }) => ({
       changes: [{ field: "status", from: "open", to: "closed" }],
@@ -721,8 +770,8 @@ describe("the object form", () => {
     const mutation = createDefineMutation(() =>
       Promise.resolve(requestContext)
     )({
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: () => null,
       schema,
     })
@@ -738,8 +787,8 @@ describe("the object form", () => {
       Promise.resolve(requestContext)
     )({
       describeChange,
-      description: "Write one row.",
-      name: "write_row",
+      description: "Save one row.",
+      name: "save_row",
       run: () => null,
       schema,
     })
@@ -779,6 +828,17 @@ describe("a paged query", () => {
       run: (_db, input) => ({ hasMore: false, items: [input], total: 1 }),
       schema: filters,
     })
+  // A paged query's options but its schema, for a test that brings its own.
+  const pagedOptions = {
+    description: "List rows.",
+    name: "list_rows",
+    paged: true as const,
+    run: (_db: unknown, input: object) => ({
+      hasMore: false,
+      items: [input],
+      total: 1,
+    }),
+  }
 
   it("hands run the parsed filters with limit and offset, defaulted", async () => {
     const query = definePaged({ maxLimit: 10 })
@@ -800,24 +860,54 @@ describe("a paged query", () => {
     expect(query.definition.description).toContain("at most 10")
   })
 
-  it("refuses a limit or an offset out of bounds before it runs", async () => {
+  it("refuses a limit or an offset out of bounds, with a ZodError that names it", async () => {
     const query = definePaged({ maxLimit: 10 })
+    // A bad limit fails as the rest of the input does, naming it.
+    const refusal = (input: object) =>
+      query(input).then(
+        () => undefined,
+        (error: unknown) => error
+      )
 
-    await expect(query({ limit: 11 })).rejects.toThrow("limit")
-    await expect(query({ limit: 1.5 })).rejects.toThrow("limit")
-    await expect(query({ offset: -1 })).rejects.toThrow("offset")
-    await expect(query({ offset: 10_001 })).rejects.toThrow("offset")
+    await Promise.all(
+      (
+        [
+          [{ limit: 11 }, "limit"],
+          [{ limit: 1.5 }, "limit"],
+          [{ offset: -1 }, "offset"],
+          [{ offset: 10_001 }, "offset"],
+        ] as const
+      ).map(async ([input, path]) => {
+        const refused = await refusal(input)
+        expect(refused).toBeInstanceOf(z.ZodError)
+        expect(refused).toMatchObject({
+          issues: [expect.objectContaining({ path: [path] })],
+        })
+      })
+    )
     await expect(query({ status: "lost" } as never)).rejects.toBeInstanceOf(
       z.ZodError
     )
   })
 
-  it("describes limit and offset to a tool list, and validates them there", async () => {
+  it("runs the schema's own checks on the whole input, limit and offset with it", async () => {
+    const seen: string[][] = []
+    const watched = createDefineQuery(() => Promise.resolve(requestContext))({
+      ...pagedOptions,
+      schema: z.object({ tag: z.string().optional() }).superRefine((input) => {
+        seen.push(Object.keys(input).sort())
+      }),
+    })
+
+    await watched({ tag: "news" })
+    expect(seen).toEqual([["limit", "offset", "tag"]])
+  })
+
+  it("describes limit and offset to a tool list", () => {
     const standard = definePaged({ maxLimit: 10 }).definition.schema[
       "~standard"
     ] as {
       jsonSchema: { input: (options: { target: string }) => unknown }
-      validate: (value: unknown) => Promise<unknown>
     }
 
     expect(
@@ -831,14 +921,21 @@ describe("a paged query", () => {
       },
       type: "object",
     })
-    await expect(
-      standard.validate({ limit: 0, status: "lost" })
-    ).resolves.toMatchObject({
-      issues: [{ path: ["limit"] }, { path: ["status"] }],
-    })
-    await expect(standard.validate({ status: "open" })).resolves.toEqual({
-      value: { limit: 10, offset: 0, status: "open" },
-    })
+  })
+
+  it("leaves limit and offset out of the keys a tool's input requires", () => {
+    const { schema } = createDefineQuery(() => Promise.resolve(requestContext))(
+      { ...pagedOptions, schema: z.object({ authorId: z.number() }) }
+    ).definition
+    const standard = schema["~standard"] as {
+      jsonSchema: { input: (options: { target: string }) => object }
+    }
+
+    for (const target of ["draft-07", "draft-2020-12"]) {
+      expect(standard.jsonSchema.input({ target })).toHaveProperty("required", [
+        "authorId",
+      ])
+    }
   })
 
   it("refuses a schema that takes limit or offset itself, and bounds that cross", () => {
@@ -848,22 +945,23 @@ describe("a paged query", () => {
       name: "list_rows",
       run: () => ({ hasMore: false, items: [], total: 0 }),
     }
-    const toJsonSchema = (schema: unknown) =>
-      (
-        schema as {
-          "~standard": { jsonSchema: { input: (o: object) => unknown } }
-        }
-      )["~standard"].jsonSchema.input({ target: "draft-2020-12" })
 
     expect(() =>
-      toJsonSchema(
-        define({
-          ...options,
-          paged: true,
-          schema: z.object({ limit: z.number() }),
-        }).definition.schema
-      )
-    ).toThrow("neither limit nor offset")
+      define({
+        ...options,
+        paged: true,
+        schema: z.object({ limit: z.number() }),
+      })
+    ).toThrow(
+      `"list_rows": paged adds limit and offset to its schema, which can't hold them already`
+    )
+    expect(() =>
+      define({
+        ...options,
+        paged: true,
+        schema: z.object({ offset: z.number() }),
+      })
+    ).toThrow("paged adds limit and offset")
     expect(() =>
       define({
         ...options,
@@ -873,38 +971,75 @@ describe("a paged query", () => {
     ).toThrow(RangeError)
   })
 
-  it("converts to JSON Schema only for a tool list, and reads a schema behind a $ref", async () => {
-    const define = createDefineQuery(() => Promise.resolve(requestContext))
-    const options = {
+  it("builds a page's outputSchema from the item's", async () => {
+    const { outputSchema } = createDefineQuery(() =>
+      Promise.resolve(requestContext)
+    )({
       description: "List rows.",
       name: "list_rows",
-      paged: true as const,
-      run: (_db: unknown, input: object) => ({
-        hasMore: false,
-        items: [input],
-        total: 1,
-      }),
+      outputSchema: z.object({ name: z.string() }),
+      paged: true,
+      run: () => ({ hasMore: false, items: [], total: 0 }),
+      schema: filters,
+    }).definition
+    const standard = outputSchema?.["~standard"] as unknown as {
+      jsonSchema: { output: (options: { target: string }) => unknown }
+      validate: (value: unknown) => unknown
     }
-    // JSON Schema has no `Date`, yet a screen can still call the read.
-    const byDate = define({
-      ...options,
-      schema: z.object({ before: z.date().optional() }),
+
+    expect(
+      standard.jsonSchema.output({ target: "draft-2020-12" })
+    ).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        hasMore: { type: "boolean" },
+        items: {
+          items: { properties: { name: { type: "string" } } },
+          type: "array",
+        },
+        total: { minimum: 0, type: "integer" },
+      },
+      required: ["hasMore", "items", "total"],
     })
-    const named = define({
-      ...options,
-      schema: z.object({ status: z.string() }).meta({ id: "Filters" }),
+    expect(
+      await standard.validate({
+        extra: true,
+        hasMore: false,
+        items: [{ name: "Root", parent: "dropped" }],
+        total: 1,
+      })
+    ).toEqual({
+      value: { hasMore: false, items: [{ name: "Root" }], total: 1 },
+    })
+  })
+
+  it("can be called on a screen with a schema JSON Schema can't express", async () => {
+    const define = createDefineQuery(() => Promise.resolve(requestContext))
+    const byDate = define({
+      ...pagedOptions,
+      schema: z.object({ before: z.date().optional() }),
     })
 
     await expect(byDate({ before: new Date(0) })).resolves.toMatchObject({
       items: [{ limit: 20 }],
     })
+  })
+
+  it("keeps its schema's own description", () => {
+    const define = createDefineQuery(() => Promise.resolve(requestContext))
+    const query = define({
+      ...pagedOptions,
+      schema: z.object({ status: z.string() }).describe("Which posts to list"),
+    })
+
     expect(
       (
-        named.definition.schema as unknown as {
+        query.definition.schema as unknown as {
           "~standard": { jsonSchema: { input: (o: object) => unknown } }
         }
       )["~standard"].jsonSchema.input({ target: "draft-2020-12" })
     ).toMatchObject({
+      description: "Which posts to list",
       properties: { limit: {}, offset: {}, status: { type: "string" } },
       type: "object",
     })
