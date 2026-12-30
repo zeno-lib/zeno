@@ -127,3 +127,26 @@ it("counts every match even on a page past the last row", async () => {
     })
   })
 })
+
+it("pages every row without a where", async () => {
+  await withPosts(async (tx) => {
+    await expect(
+      findPage(
+        tx.query.posts,
+        { limit: 2, offset: 0 },
+        {
+          orderBy: { id: "asc" },
+          rows: (ids) =>
+            tx.query.posts.findMany({
+              columns: { id: true },
+              where: { id: { in: ids } },
+            }),
+        }
+      )
+    ).resolves.toEqual({
+      hasMore: true,
+      items: [{ id: 1 }, { id: 2 }],
+      total: 5,
+    })
+  })
+})

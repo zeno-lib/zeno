@@ -816,7 +816,7 @@ describe("the object form", () => {
 
 describe("a paged query", () => {
   const requestContext = { claims: { sub: "request-user" }, db: "request-db" }
-  // Strict, as a tool's schema is: it would refuse `limit` and `offset`.
+  // Strict, so a test fails if `paged` doesn't add `limit` and `offset` to it.
   const filters = z
     .object({ status: z.enum(["open", "done"]).optional() })
     .strict()
@@ -856,6 +856,10 @@ describe("a paged query", () => {
     await expect(
       query.definition.invoke({ limit: 5, offset: 10 }, requestContext)
     ).resolves.toMatchObject({ items: [{ limit: 5, offset: 10 }] })
+    // However deep, an offset reaches `run`.
+    await expect(query({ offset: 1_000_000 })).resolves.toMatchObject({
+      items: [{ limit: 10, offset: 1_000_000 }],
+    })
     expect(query.definition.paged.maxLimit).toBe(10)
     expect(query.definition.description).toContain("at most 10")
   })
@@ -875,7 +879,6 @@ describe("a paged query", () => {
           [{ limit: 11 }, "limit"],
           [{ limit: 1.5 }, "limit"],
           [{ offset: -1 }, "offset"],
-          [{ offset: 10_001 }, "offset"],
         ] as const
       ).map(async ([input, path]) => {
         const refused = await refusal(input)
@@ -951,7 +954,7 @@ describe("a paged query", () => {
         ...options,
         paged: true,
         schema: z.object({ limit: z.number() }),
-      })
+      } as never)
     ).toThrow(
       `"list_rows": paged adds limit and offset to its schema, which can't hold them already`
     )
@@ -960,7 +963,7 @@ describe("a paged query", () => {
         ...options,
         paged: true,
         schema: z.object({ offset: z.number() }),
-      })
+      } as never)
     ).toThrow("paged adds limit and offset")
     expect(() =>
       define({

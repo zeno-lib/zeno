@@ -6,21 +6,25 @@ import type { PageInput, PageLimits } from "./pages.ts"
 /** Takes `null` as missing: a model often sends it for an argument it skips. */
 const nullAsMissing = (value: unknown) => value ?? undefined
 
-// `limit` or `offset`.
-const pagingArgument = (
-  name: string,
-  min: number,
-  max: number,
-  defaultValue: number
-) => {
-  const error = `${name} must be a whole number from ${min} to ${max}`
+// `limit`: a whole number from 1 to `maxLimit`, `defaultLimit` when missing.
+const limitArgument = ({ defaultLimit, maxLimit }: PageLimits) => {
+  const error = `limit must be a whole number from 1 to ${maxLimit}`
   return z.preprocess(
     nullAsMissing,
     z
       .int({ error })
-      .min(min, { error })
-      .max(max, { error })
-      .default(defaultValue)
+      .min(1, { error })
+      .max(maxLimit, { error })
+      .default(defaultLimit)
+  )
+}
+
+// `offset`: a whole number, 0 or more, and 0 when missing.
+const offsetArgument = () => {
+  const error = "offset must be a whole number, 0 or more"
+  return z.preprocess(
+    nullAsMissing,
+    z.int({ error }).min(0, { error }).default(0)
   )
 }
 
@@ -35,7 +39,7 @@ const withMetaOf = <TExtended extends z.ZodType>(
 
 /**
  * A paged query's schema: its own Zod object plus `limit` and `offset`, checked
- * against `limits` and defaulted.
+ * and defaulted.
  */
 export function withPageSchema<TInput, TParsedInput>(
   name: string,
@@ -49,13 +53,13 @@ export function withPageSchema<TInput, TParsedInput>(
       `"${name}": paged adds limit and offset to its schema, which can't hold them already`
     )
   }
-  const { defaultLimit, maxLimit, maxOffset } = limits
+  const { defaultLimit, maxLimit } = limits
   return withMetaOf(
     object.safeExtend({
-      limit: pagingArgument("limit", 1, maxLimit, defaultLimit).describe(
+      limit: limitArgument(limits).describe(
         `How many rows to return, ${defaultLimit} by default, at most ${maxLimit}`
       ),
-      offset: pagingArgument("offset", 0, maxOffset, 0).describe(
+      offset: offsetArgument().describe(
         "How many rows to skip, to page past the first limit: the next page starts at this offset plus the limit"
       ),
     }),
